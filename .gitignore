@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.venv/
+.runtime/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+/data/*
+!/data/.gitkeep
+/words/*.json.gz
