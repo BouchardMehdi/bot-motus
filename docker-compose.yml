@@ -1,0 +1,19 @@
+services:
+  bot:
+    build: .
+    init: true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: Europe/Paris
+    volumes:
+      - motus-data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  motus-data:
