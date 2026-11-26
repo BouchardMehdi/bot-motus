@@ -5,6 +5,7 @@ import pytest
 
 from motus.bot import MotusBot
 from motus.config import ConfigurationError, Settings
+from motus.daily import DailyService
 
 
 @pytest.mark.parametrize("token", ["", "remplace_par_ton_token"])
@@ -31,7 +32,7 @@ def test_environment_settings_keep_token_out_of_repr(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("guild_id", [None, 123456789012345678])
 async def test_command_sync(monkeypatch, guild_id):
-    async with MotusBot(guild_id) as bot:
+    async with MotusBot(Mock(spec=DailyService), guild_id) as bot:
         sync = AsyncMock(return_value=[])
         monkeypatch.setattr(bot.tree, "sync", sync)
 
@@ -39,13 +40,13 @@ async def test_command_sync(monkeypatch, guild_id):
 
         guild = discord.Object(id=guild_id) if guild_id is not None else None
         sync.assert_awaited_once_with(guild=guild)
-        assert bot.tree.get_command("aide", guild=guild) is not None
+        assert {command.name for command in bot.tree.get_commands(guild=guild)} == {"aide", "motus"}
         assert not bot.intents.message_content
 
 
 @pytest.mark.asyncio
 async def test_help_replies_privately():
-    async with MotusBot() as bot:
+    async with MotusBot(Mock(spec=DailyService)) as bot:
         interaction = Mock(spec=discord.Interaction)
         interaction.response = Mock(spec=discord.InteractionResponse)
         command = bot.tree.get_command("aide")
@@ -55,4 +56,5 @@ async def test_help_replies_privately():
         interaction.response.send_message.assert_awaited_once()
         args, kwargs = interaction.response.send_message.await_args
         assert "Motus" in args[0]
+        assert "`/motus`" in args[0]
         assert kwargs["ephemeral"] is True

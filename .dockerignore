@@ -6,5 +6,10 @@
 .pytest_cache
 **/__pycache__
 data
+**/*.db
+**/*.db-journal
+**/*.db-shm
+**/*.db-wal
+**/*.sqlite*
 tests
 words/*.json.gz
