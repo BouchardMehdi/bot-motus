@@ -8,4 +8,9 @@ __pycache__/
 *.py[cod]
 /data/*
 !/data/.gitkeep
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite*
 /words/*.json.gz
