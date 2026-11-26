@@ -6,7 +6,7 @@ import pytest
 
 from motus.daily import DailyBoard, DailyGameError, DailyService
 from motus.game import DAILY_RULES, Game, GameStatus, InvalidWordError
-from motus.wordle import DailyView, GuessModal, board_embed, share_text, wordle_command
+from motus.daily_discord import DailyView, GuessModal, board_embed, daily_command, share_text
 
 
 def make_board(words=()):
@@ -52,7 +52,7 @@ async def test_slash_command_creates_private_grid_for_invoking_player():
     service.open.return_value = make_board()
     interaction = interaction_for(123)
 
-    await wordle_command(service).callback(interaction)
+    await daily_command(service).callback(interaction)
 
     interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     service.open.assert_awaited_once_with(123)

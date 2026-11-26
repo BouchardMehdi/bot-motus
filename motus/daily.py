@@ -69,7 +69,7 @@ class DailyService:
             player = str(user_id)
             game = await self._game(connection, puzzle, player)
             if len(game.attempts) != attempts_seen:
-                raise DailyGameError("Ta grille a changé. Relance `/wordle` pour la reprendre.")
+                raise DailyGameError("Ta grille a changé. Relance `/motus` pour la reprendre.")
 
             validator = self._lexicon.validator(game.rules)
             attempt = game.play(word, is_allowed=lambda key: key == puzzle["solution_key"] or validator(key))
@@ -89,7 +89,7 @@ class DailyService:
     def _day(self, now: datetime, expected_day: date | None) -> date:
         day = now.astimezone(PARIS).date()
         if expected_day is not None and day != expected_day:
-            raise DailyGameError("Le mot du jour a changé. Relance `/wordle` pour jouer.")
+            raise DailyGameError("Le mot du jour a changé. Relance `/motus` pour jouer.")
         return day
 
     async def _puzzle(self, connection: Connection, day: date) -> Row:
@@ -126,7 +126,7 @@ class DailyService:
             "SELECT status FROM daily_games WHERE day_id = ? AND user_id = ?", keys,
         )
         if not rows:
-            raise DailyGameError("Ouvre ta partie avec `/wordle` avant de proposer un mot.")
+            raise DailyGameError("Ouvre ta partie avec `/motus` avant de proposer un mot.")
 
         attempts = await connection.execute_fetchall(
             "SELECT word FROM daily_attempts WHERE day_id = ? AND user_id = ? ORDER BY ordinal", keys,

@@ -40,8 +40,7 @@ async def test_command_sync(monkeypatch, guild_id):
 
         guild = discord.Object(id=guild_id) if guild_id is not None else None
         sync.assert_awaited_once_with(guild=guild)
-        assert bot.tree.get_command("aide", guild=guild) is not None
-        assert bot.tree.get_command("wordle", guild=guild) is not None
+        assert {command.name for command in bot.tree.get_commands(guild=guild)} == {"aide", "motus"}
         assert not bot.intents.message_content
 
 
@@ -57,4 +56,5 @@ async def test_help_replies_privately():
         interaction.response.send_message.assert_awaited_once()
         args, kwargs = interaction.response.send_message.await_args
         assert "Motus" in args[0]
+        assert "`/motus`" in args[0]
         assert kwargs["ephemeral"] is True

@@ -145,10 +145,10 @@ class GuessModal(discord.ui.Modal):
             view.stop()
 
 
-def wordle_command(service: DailyService) -> app_commands.Command:
-    @app_commands.command(name="wordle", description="Joue ou reprends le mot du jour de Motus.")
+def daily_command(service: DailyService) -> app_commands.Command:
+    @app_commands.command(name="motus", description="Joue ou reprends le mot du jour de Motus.")
     @app_commands.guild_only()
-    async def wordle(interaction: discord.Interaction) -> None:
+    async def motus(interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             board = await service.open(interaction.user.id)
@@ -160,4 +160,4 @@ def wordle_command(service: DailyService) -> app_commands.Command:
                 embed=board_embed(board), view=DailyView(service, board, interaction.user.id),
             )
 
-    return wordle
+    return motus
