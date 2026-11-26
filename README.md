@@ -1,6 +1,6 @@
-# MotArena
+# Motus
 
-MotArena est un bot Discord de jeu de lettres en français. La première version démarre sur Discord et répond à `/aide` par un message éphémère. Le mode mot du jour est en préparation.
+Motus est un bot Discord de jeu de lettres en français. La première version démarre sur Discord et répond à `/aide` par un message éphémère. Le mode mot du jour est en préparation.
 
 ## Configurer Discord
 
@@ -40,7 +40,7 @@ docker compose up -d
 docker compose logs -f bot
 ```
 
-Lorsque les journaux indiquent que MotArena est connecté, essayer `/aide` sur le serveur. Le bot doit répondre en français, dans un message visible uniquement par la personne qui a lancé la commande. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
+Lorsque les journaux indiquent que Motus est connecté, essayer `/aide` sur le serveur. Le bot doit répondre en français, dans un message visible uniquement par la personne qui a lancé la commande. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
 
 ## Arborescence
 

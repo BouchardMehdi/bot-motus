@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
-from motus.bot import MotArenaBot
+from motus.bot import MotusBot
 from motus.config import ConfigurationError, Settings
 
 
@@ -31,7 +31,7 @@ def test_environment_settings_keep_token_out_of_repr(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("guild_id", [None, 123456789012345678])
 async def test_command_sync(monkeypatch, guild_id):
-    async with MotArenaBot(guild_id) as bot:
+    async with MotusBot(guild_id) as bot:
         sync = AsyncMock(return_value=[])
         monkeypatch.setattr(bot.tree, "sync", sync)
 
@@ -45,7 +45,7 @@ async def test_command_sync(monkeypatch, guild_id):
 
 @pytest.mark.asyncio
 async def test_help_replies_privately():
-    async with MotArenaBot() as bot:
+    async with MotusBot() as bot:
         interaction = Mock(spec=discord.Interaction)
         interaction.response = Mock(spec=discord.InteractionResponse)
         command = bot.tree.get_command("aide")
@@ -54,5 +54,5 @@ async def test_help_replies_privately():
 
         interaction.response.send_message.assert_awaited_once()
         args, kwargs = interaction.response.send_message.await_args
-        assert "MotArena" in args[0]
+        assert "Motus" in args[0]
         assert kwargs["ephemeral"] is True

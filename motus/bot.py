@@ -6,17 +6,17 @@ from discord import app_commands
 logger = logging.getLogger(__name__)
 
 
-@app_commands.command(name="aide", description="Affiche l’aide de MotArena.")
+@app_commands.command(name="aide", description="Affiche l’aide de Motus.")
 @app_commands.guild_only()
 async def help_command(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(
-        "Bienvenue sur **MotArena**, le jeu de lettres en français !\n"
+        "Bienvenue sur **Motus**, le jeu de lettres en français !\n"
         "`/aide` affiche ce message. Le mode mot du jour est en préparation.",
         ephemeral=True,
     )
 
 
-class MotArenaBot(discord.Client):
+class MotusBot(discord.Client):
     def __init__(self, test_guild_id: int | None = None) -> None:
         super().__init__(intents=discord.Intents.none())
         self.tree = app_commands.CommandTree(self)
@@ -32,4 +32,4 @@ class MotArenaBot(discord.Client):
         logger.info("Commandes Discord synchronisées (%s, %d).", scope, len(commands))
 
     async def on_ready(self) -> None:
-        logger.info("MotArena est connecté à Discord.")
+        logger.info("Motus est connecté à Discord.")

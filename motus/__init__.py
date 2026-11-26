@@ -1,1 +1,1 @@
-"""Bot Discord MotArena."""
+"""Bot Discord Motus."""

@@ -4,7 +4,7 @@ import signal
 
 import discord
 
-from .bot import MotArenaBot
+from .bot import MotusBot
 from .config import ConfigurationError, Settings
 
 logger = logging.getLogger("motus.startup")
@@ -20,7 +20,7 @@ async def run_bot(settings: Settings) -> None:
             # Sous Windows, Ctrl+C reste géré par asyncio.run().
             pass
 
-    async with MotArenaBot(settings.test_guild_id) as bot:
+    async with MotusBot(settings.test_guild_id) as bot:
         await bot.start(settings.token)
 
 
@@ -38,7 +38,7 @@ def main() -> int:
         logger.error("Discord a refusé la connexion. Vérifie DISCORD_TOKEN dans le fichier .env.")
         return 1
     except (KeyboardInterrupt, asyncio.CancelledError):
-        logger.info("MotArena est arrêté.")
+        logger.info("Motus est arrêté.")
 
     return 0
 
