@@ -42,6 +42,14 @@ docker compose logs -f bot
 
 Lorsque les journaux indiquent que Motus est connecté, essayer `/aide` sur le serveur. Le bot doit répondre en français, dans un message visible uniquement par la personne qui a lancé la commande. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
 
+## Intégrer le moteur de jeu
+
+`motus.game` fournit `Game` et les règles `DAILY_RULES` du quotidien (5 lettres, 7 essais, accents ignorés). Pour les autres modes, `GameRules` permet de choisir la longueur, le traitement des accents et le nombre d’essais. `max_attempts=None` rend les essais illimités.
+
+Le lexique doit utiliser `normalize_word` avec la même valeur de `ignore_accents` que la partie. `Game.play` attend une fonction `is_allowed` qui reçoit cette clé et indique si le mot est accepté comme proposition. La sélection des solutions et ses restrictions grammaticales relèvent du lexique et du service du mode de jeu. Le moteur renvoie le mot saisi en majuscules avec ses accents, ainsi que l’état de chaque case.
+
+Pour reprendre une partie sauvegardée, `Game.restore` reçoit la solution, les règles, les propositions acceptées dans l’ordre et le statut enregistré. Les services de jeu sont chargés de sauvegarder ces données et d’appeler `expire()` lorsque la partie dépasse son délai.
+
 ## Arborescence
 
 | Dossier | Usage prévu |

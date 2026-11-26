@@ -1,0 +1,162 @@
+"""Règles et état d’une partie de Motus."""
+
+import unicodedata
+from collections import Counter
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class Tile(StrEnum):
+    CORRECT = "correct"
+    PRESENT = "present"
+    ABSENT = "absent"
+
+
+class GameStatus(StrEnum):
+    IN_PROGRESS = "in_progress"
+    WON = "won"
+    LOST = "lost"
+    ABANDONED = "abandoned"
+    EXPIRED = "expired"
+
+
+class InvalidWordError(ValueError):
+    """Le mot ne respecte pas les règles de saisie ou le lexique."""
+
+
+class GameFinishedError(ValueError):
+    """La partie est déjà terminée."""
+
+
+@dataclass(frozen=True, slots=True)
+class GameRules:
+    word_length: int
+    max_attempts: int | None
+    ignore_accents: bool = True
+
+    def __post_init__(self) -> None:
+        if self.word_length < 1:
+            raise ValueError("La longueur du mot doit être positive.")
+        if self.max_attempts is not None and self.max_attempts < 1:
+            raise ValueError("Le nombre d’essais doit être positif ou illimité.")
+
+
+DAILY_RULES = GameRules(word_length=5, max_attempts=7)
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    word: str
+    tiles: tuple[Tile, ...]
+
+
+def normalize_word(word: str, *, ignore_accents: bool) -> str:
+    """Produit la clé commune au lexique et au moteur de jeu."""
+    word = word.strip().upper()
+    if ignore_accents:
+        word = "".join(
+            letter
+            for letter in unicodedata.normalize("NFD", word)
+            if not unicodedata.category(letter).startswith("M")
+        )
+    return unicodedata.normalize("NFC", word)
+
+
+def _evaluate(solution: str, guess: str) -> tuple[Tile, ...]:
+    tiles = [Tile.ABSENT] * len(solution)
+    unmatched = Counter()
+
+    for index, (expected, proposed) in enumerate(zip(solution, guess, strict=True)):
+        if expected == proposed:
+            tiles[index] = Tile.CORRECT
+        else:
+            unmatched[expected] += 1
+
+    for index, letter in enumerate(guess):
+        if tiles[index] is Tile.ABSENT and unmatched[letter] > 0:
+            tiles[index] = Tile.PRESENT
+            unmatched[letter] -= 1
+
+    return tuple(tiles)
+
+
+class Game:
+    def __init__(self, solution: str, rules: GameRules) -> None:
+        self._rules = rules
+        _, self._solution = self._parse_word(solution)
+        self._attempts: list[Attempt] = []
+        self._status = GameStatus.IN_PROGRESS
+
+    @property
+    def rules(self) -> GameRules:
+        return self._rules
+
+    @property
+    def status(self) -> GameStatus:
+        return self._status
+
+    @property
+    def attempts(self) -> tuple[Attempt, ...]:
+        return tuple(self._attempts)
+
+    @property
+    def attempts_remaining(self) -> int | None:
+        if self.rules.max_attempts is None:
+            return None
+        return self.rules.max_attempts - len(self._attempts)
+
+    def play(self, word: str, *, is_allowed: Callable[[str], bool]) -> Attempt:
+        self._require_in_progress()
+        display_word, key = self._parse_word(word)
+        if not is_allowed(key):
+            raise InvalidWordError("Ce mot ne figure pas dans le dictionnaire des propositions.")
+
+        attempt = Attempt(display_word, _evaluate(self._solution, key))
+        self._attempts.append(attempt)
+
+        if key == self._solution:
+            self._status = GameStatus.WON
+        elif self.attempts_remaining == 0:
+            self._status = GameStatus.LOST
+
+        return attempt
+
+    def abandon(self) -> None:
+        self._require_in_progress()
+        self._status = GameStatus.ABANDONED
+
+    def expire(self) -> None:
+        self._require_in_progress()
+        self._status = GameStatus.EXPIRED
+
+    @classmethod
+    def restore(
+        cls, solution: str, rules: GameRules, words: Iterable[str], *, status: GameStatus
+    ) -> "Game":
+        """Rejoue les propositions déjà validées dans leur ordre d’origine."""
+        game = cls(solution, rules)
+        for word in words:
+            game.play(word, is_allowed=lambda _: True)
+
+        if status is GameStatus.ABANDONED:
+            game.abandon()
+        elif status is GameStatus.EXPIRED:
+            game.expire()
+        if game.status is not status:
+            raise ValueError("Le statut enregistré ne correspond pas aux essais.")
+
+        return game
+
+    def _require_in_progress(self) -> None:
+        if self.status is not GameStatus.IN_PROGRESS:
+            raise GameFinishedError("Cette partie est déjà terminée.")
+
+    def _parse_word(self, word: str) -> tuple[str, str]:
+        original = unicodedata.normalize("NFC", word.strip())
+        display_word = normalize_word(original, ignore_accents=False)
+        key = normalize_word(display_word, ignore_accents=self.rules.ignore_accents)
+        length = self.rules.word_length
+        if len(original) != length or len(key) != length or not original.isalpha():
+            raise InvalidWordError(f"Le mot doit contenir exactement {length} lettres.")
+        return display_word, key
