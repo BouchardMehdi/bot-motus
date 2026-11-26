@@ -15,7 +15,7 @@ class Database:
         self.path = path
 
     @asynccontextmanager
-    async def _connect(self) -> AsyncIterator[aiosqlite.Connection]:
+    async def connect(self) -> AsyncIterator[aiosqlite.Connection]:
         async with aiosqlite.connect(self.path, isolation_level=None, timeout=5) as connection:
             connection.row_factory = sqlite3.Row
             await connection.execute("PRAGMA foreign_keys = ON")
@@ -23,7 +23,7 @@ class Database:
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
-        async with self._connect() as connection:
+        async with self.connect() as connection:
             await connection.execute("BEGIN IMMEDIATE")
             try:
                 yield connection
@@ -34,7 +34,7 @@ class Database:
 
     async def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        async with self._connect() as connection:
+        async with self.connect() as connection:
             await connection.execute_fetchall("PRAGMA journal_mode = WAL")
 
         migrations = sorted(MIGRATIONS_PATH.glob("[0-9][0-9][0-9]_*.sql"))

@@ -51,6 +51,14 @@ Lorsque les journaux indiquent que Motus est connecté, essayer `/motus` sur le 
 
 Le changement de journée suit minuit à Paris. À la première ouverture de la journée, Motus choisit le mot commun à tous les serveurs et expire les anciennes parties inachevées. Les anciens formulaires sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
 
+## Consulter un profil
+
+Lancer `/profil` pour voir ses statistiques ou renseigner l’option **joueur** pour consulter celles d’un autre membre. La réponse est visible uniquement par la personne qui lance la commande. Le profil rassemble les victoires, les défaites, le taux de réussite, la moyenne d’essais par victoire, les points, les séries et la répartition des victoires en 1 à 7 essais.
+
+Les statistiques portent sur les parties quotidiennes terminées par une victoire ou une défaite. Une journée manquée interrompt la série à minuit, heure de Paris. Une défaite interrompt la série dès le dernier essai. Chaque partie est comptée une seule fois, quel que soit le serveur Discord depuis lequel elle a été jouée.
+
+Le profil calcule les points à partir des parties sauvegardées avec `motus.scoring.daily_points`. Ce barème peut aussi servir au calcul des classements pour obtenir le même total.
+
 ## Intégrer le moteur de jeu
 
 `motus.game` fournit `Game` et les règles `DAILY_RULES` du quotidien (5 lettres, 7 essais, accents ignorés). Pour les autres modes, `GameRules` permet de choisir la longueur, le traitement des accents et le nombre d’essais. `max_attempts=None` rend les essais illimités.

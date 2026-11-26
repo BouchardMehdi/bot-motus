@@ -5,6 +5,8 @@ from discord import app_commands
 
 from .daily import DailyService
 from .daily_discord import daily_command
+from .profile import ProfileService
+from .profile_discord import profile_command
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +16,8 @@ logger = logging.getLogger(__name__)
 async def help_command(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(
         "Bienvenue sur **Motus**, le jeu de lettres en français !\n"
-        "`/motus` ouvre ta grille privée du mot du jour. Tu as 7 essais pour trouver un mot de 5 lettres.",
+        "`/motus` ouvre ta grille privée du mot du jour. Tu as 7 essais pour trouver un mot de 5 lettres.\n"
+        "`/profil` affiche tes statistiques et tes séries de victoires.",
         ephemeral=True,
     )
 
@@ -26,6 +29,7 @@ class MotusBot(discord.Client):
         self.test_guild = discord.Object(id=test_guild_id) if test_guild_id else None
         self.tree.add_command(help_command)
         self.tree.add_command(daily_command(daily))
+        self.tree.add_command(profile_command(ProfileService(daily.database)))
 
     async def setup_hook(self) -> None:
         if self.test_guild is not None:
