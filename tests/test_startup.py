@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
@@ -46,7 +46,8 @@ async def test_command_sync(monkeypatch, guild_id):
 @pytest.mark.asyncio
 async def test_help_replies_privately():
     async with MotArenaBot() as bot:
-        interaction = AsyncMock(spec=discord.Interaction)
+        interaction = Mock(spec=discord.Interaction)
+        interaction.response = Mock(spec=discord.InteractionResponse)
         command = bot.tree.get_command("aide")
 
         await command.callback(interaction)

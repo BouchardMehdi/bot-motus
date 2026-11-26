@@ -7,7 +7,7 @@ import discord
 from .bot import MotArenaBot
 from .config import ConfigurationError, Settings
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("motus.startup")
 
 
 async def run_bot(settings: Settings) -> None:
@@ -28,7 +28,8 @@ def main() -> int:
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
         settings = Settings.from_environment()
-        logging.getLogger().setLevel(settings.log_level)
+        # Les traces de discord.py peuvent contenir les jetons d’interaction.
+        logging.getLogger("motus").setLevel(settings.log_level)
         asyncio.run(run_bot(settings))
     except ConfigurationError as error:
         logger.error("%s", error)
