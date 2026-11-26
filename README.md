@@ -1,6 +1,14 @@
 # Motus
 
-Motus est un projet de bot Discord de jeu de lettres en français. Ce dépôt contient l’arborescence et l’environnement d’installation pour démarrer le développement.
+Motus est un bot Discord de jeu de lettres en français. La première version démarre sur Discord et répond à `/aide` par un message éphémère. Le mode mot du jour est en préparation.
+
+## Configurer Discord
+
+1. Créer une application dans le [Discord Developer Portal](https://discord.com/developers/applications). Dans l’onglet **Bot**, générer un token. Laisser le champ **Interactions Endpoint URL** vide dans **General Information** pour recevoir les commandes par la passerelle Discord.
+2. Dans **Installation**, configurer l’installation sur un serveur (**Guild Install**) avec les scopes `bot` et `applications.commands`. Ouvrir le lien d’installation et choisir un serveur de test. Les intents privilégiés peuvent rester désactivés.
+3. Copier `.env.example` vers `.env` et renseigner `DISCORD_TOKEN`. Pour limiter la synchronisation des commandes au serveur de test, activer le mode développeur dans Discord, copier l’identifiant de ce serveur et le renseigner dans `DISCORD_TEST_GUILD_ID`. Laisser ce champ vide pour une synchronisation globale.
+
+Sous PowerShell, `Copy-Item .env.example .env` permet de créer le fichier lors de la première installation. Conserver `.env` en local.
 
 ## Préparer l’environnement
 
@@ -14,15 +22,25 @@ python -m pip install -r requirements-dev.txt
 
 Sous PowerShell, utiliser `.\.venv\Scripts\Activate.ps1` pour activer l’environnement.
 
-L’image Docker prépare Python et les dépendances dans un conteneur sans privilèges root. Pour vérifier l’installation avec Docker Compose v2, lancer les commandes suivantes.
+Pour lancer le bot en local et exécuter les tests, utiliser les commandes suivantes depuis la racine du dépôt. Les tests utilisent des valeurs fictives et fonctionnent sans connexion à Discord.
+
+```bash
+python -m pytest
+python -m motus
+```
+
+## Démarrer avec Docker Compose
+
+L’image exécute le bot sans privilèges root. Le volume `motus-data` est prévu pour la future base SQLite. Utiliser Docker Compose v2.24 ou une version ultérieure.
 
 ```bash
 docker compose config --quiet
 docker compose build
-docker compose run --rm bot
+docker compose up -d
+docker compose logs -f bot
 ```
 
-Le conteneur affiche la version de Python, puis s’arrête. Le volume `motus-data` est prévu pour la future base SQLite. Le modèle `.env.example` indique où placer le token lorsque le bot sera prêt à se connecter à Discord.
+Lorsque les journaux indiquent que Motus est connecté, essayer `/aide` sur le serveur. Le bot doit répondre en français, dans un message visible uniquement par la personne qui a lancé la commande. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
 
 ## Arborescence
 
