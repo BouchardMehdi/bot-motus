@@ -1,6 +1,7 @@
 import logging
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -14,6 +15,7 @@ class Settings:
     token: str = field(repr=False)
     test_guild_id: int | None = None
     log_level: str = "INFO"
+    database_path: Path = Path("data/motus.db")
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -36,4 +38,5 @@ class Settings:
         if log_level not in logging.getLevelNamesMapping():
             raise ConfigurationError("LOG_LEVEL doit être un niveau de journalisation valide.")
 
-        return cls(token, int(guild_id) if guild_id else None, log_level)
+        database_path = Path(os.getenv("DATABASE_PATH", "").strip() or "data/motus.db")
+        return cls(token, int(guild_id) if guild_id else None, log_level, database_path)

@@ -3,9 +3,13 @@ import logging
 import signal
 
 import discord
+from aiosqlite import Error as DatabaseError
 
 from .bot import MotusBot
 from .config import ConfigurationError, Settings
+from .daily import DailyService
+from .database import Database
+from .lexicon import Lexicon
 
 logger = logging.getLogger("motus.startup")
 
@@ -20,7 +24,15 @@ async def run_bot(settings: Settings) -> None:
             # Sous Windows, Ctrl+C reste géré par asyncio.run().
             pass
 
-    async with MotusBot(settings.test_guild_id) as bot:
+    try:
+        lexicon = await asyncio.to_thread(Lexicon.load)
+    except FileNotFoundError as error:
+        raise ConfigurationError("Lexique introuvable. Lance python -m scripts.generate_dictionary.") from error
+
+    database = Database(settings.database_path)
+    await database.initialize()
+    daily = DailyService(database, lexicon)
+    async with MotusBot(daily, settings.test_guild_id) as bot:
         await bot.start(settings.token)
 
 
@@ -33,6 +45,9 @@ def main() -> int:
         asyncio.run(run_bot(settings))
     except ConfigurationError as error:
         logger.error("%s", error)
+        return 1
+    except DatabaseError as error:
+        logger.error("Impossible d’initialiser la base SQLite. %s", error)
         return 1
     except discord.LoginFailure:
         logger.error("Discord a refusé la connexion. Vérifie DISCORD_TOKEN dans le fichier .env.")

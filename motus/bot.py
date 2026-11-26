@@ -3,6 +3,9 @@ import logging
 import discord
 from discord import app_commands
 
+from .daily import DailyService
+from .wordle import wordle_command
+
 logger = logging.getLogger(__name__)
 
 
@@ -11,17 +14,18 @@ logger = logging.getLogger(__name__)
 async def help_command(interaction: discord.Interaction) -> None:
     await interaction.response.send_message(
         "Bienvenue sur **Motus**, le jeu de lettres en français !\n"
-        "`/aide` affiche ce message. Le mode mot du jour est en préparation.",
+        "`/wordle` ouvre ta grille privée du mot du jour. Tu as 7 essais pour trouver un mot de 5 lettres.",
         ephemeral=True,
     )
 
 
 class MotusBot(discord.Client):
-    def __init__(self, test_guild_id: int | None = None) -> None:
+    def __init__(self, daily: DailyService, test_guild_id: int | None = None) -> None:
         super().__init__(intents=discord.Intents.none())
         self.tree = app_commands.CommandTree(self)
         self.test_guild = discord.Object(id=test_guild_id) if test_guild_id else None
         self.tree.add_command(help_command)
+        self.tree.add_command(wordle_command(daily))
 
     async def setup_hook(self) -> None:
         if self.test_guild is not None:

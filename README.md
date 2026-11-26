@@ -1,6 +1,6 @@
 # Motus
 
-Motus est un bot Discord de jeu de lettres en français. La première version démarre sur Discord et répond à `/aide` par un message éphémère. Le mode mot du jour est en préparation.
+Motus est un bot Discord de jeu de lettres en français. Lance `/wordle` pour jouer au mot du jour ou `/aide` pour revoir les règles.
 
 ## Configurer Discord
 
@@ -26,12 +26,13 @@ Pour lancer le bot en local et exécuter les tests, utiliser les commandes suiva
 
 ```bash
 python -m pytest
+python -m scripts.generate_dictionary
 python -m motus
 ```
 
 ## Démarrer avec Docker Compose
 
-L’image exécute le bot sans privilèges root. Le volume `motus-data` est prévu pour la future base SQLite. Utiliser Docker Compose v2.24 ou une version ultérieure.
+L’image exécute le bot sans privilèges root. Le volume `motus-data` conserve la base SQLite sous `/app/data`. Le chemin par défaut est `data/motus.db`. Pour le modifier avec `DATABASE_PATH`, garder la base dans le volume lors d’un lancement avec Docker. Utiliser Docker Compose v2.24 ou une version ultérieure.
 
 ```bash
 docker compose config --quiet
@@ -40,7 +41,15 @@ docker compose up -d
 docker compose logs -f bot
 ```
 
-Lorsque les journaux indiquent que Motus est connecté, essayer `/aide` sur le serveur. Le bot doit répondre en français, dans un message visible uniquement par la personne qui a lancé la commande. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
+Lorsque les journaux indiquent que Motus est connecté, essayer `/wordle` sur le serveur. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
+
+## Jouer au mot du jour
+
+1. Lancer `/wordle` dans un salon. La grille est visible uniquement par la personne qui joue.
+2. Cliquer sur **Proposer un mot** et saisir un mot de 5 lettres. Les accents sont ignorés pour la comparaison. Un mot inconnu ne consomme aucun essai. Chaque lettre bien placée apparaît en vert, une lettre présente ailleurs en jaune et une lettre absente ou en trop en gris.
+3. Le joueur dispose de 7 essais. Il peut revenir avec `/wordle`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Après la partie, le bouton **Partager la grille** publie les couleurs dans le salon.
+
+Le changement de journée suit minuit à Paris. À la première ouverture de la journée, Motus choisit le mot commun à tous les serveurs et expire les anciennes parties inachevées. Les anciens formulaires sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
 
 ## Intégrer le moteur de jeu
 
