@@ -1,0 +1,26 @@
+# Exclusions des solutions. Les graphies présentes dans le lexique restent jouables.
+# Sigles et abréviations connus, y compris des formes lexicalisées.
+etc
+laser
+ovni
+ovnis
+photo
+photos
+radar
+radars
+sida
+smic
+svp
+wifi
+# Certaines graphies de la source séparent la ligature œ.
+boeuf
+boeufs
+coeur
+coeurs
+oeil
+oeuf
+oeufs
+oeuvre
+oeuvres
+soeur
+soeurs
