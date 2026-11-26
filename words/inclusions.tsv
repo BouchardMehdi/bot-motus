@@ -1,0 +1,13 @@
+# Mot, lemme, catégorie, genre, nombre, et codes verbaux facultatifs, séparés par des tabulations.
+# Graphies avec œ, absentes de Lexique sous cette forme.
+bœuf	bœuf	NOM	m	s
+bœufs	bœuf	NOM	m	p
+cœur	cœur	NOM	m	s
+cœurs	cœur	NOM	m	p
+œil	œil	NOM	m	s
+œuf	œuf	NOM	m	s
+œufs	œuf	NOM	m	p
+œuvre	œuvre	NOM	f	s
+œuvres	œuvre	NOM	f	p
+sœur	sœur	NOM	f	s
+sœurs	sœur	NOM	f	p

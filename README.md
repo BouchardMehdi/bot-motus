@@ -50,6 +50,32 @@ Le lexique doit utiliser `normalize_word` avec la même valeur de `ignore_accent
 
 Pour reprendre une partie sauvegardée, `Game.restore` reçoit la solution, les règles, les propositions acceptées dans l’ordre et le statut enregistré. Les services de jeu sont chargés de sauvegarder ces données et d’appeler `expire()` lorsque la partie dépasse son délai.
 
+## Générer et utiliser le lexique
+
+Depuis la racine du dépôt, lancer la commande suivante pour télécharger la version épinglée de Lexique, vérifier l’empreinte SHA-256 de son archive et générer `words/lexique.json.gz`.
+
+```bash
+python -m scripts.generate_dictionary
+```
+
+Avec une copie locale de l’archive officielle, ajouter `--archive chemin/vers/Lexique415.zip`. Le fichier généré est ignoré par Git. Docker génère et embarque sa propre copie lors de la construction de l’image. En jeu, le lexique se charge en mémoire depuis le fichier local. [Provenance et licence des données](words/LICENSE.md)
+
+```python
+from motus.game import DAILY_RULES, Game
+from motus.lexicon import Lexicon
+
+lexique = Lexicon.load()
+solutions = lexique.daily_solutions()
+partie = Game(solutions[0], DAILY_RULES)
+essai = partie.play("MANGE", is_allowed=lexique.validator(DAILY_RULES))
+```
+
+`daily_solutions()` fournit une seule graphie par clé sans accents, pour un tirage uniforme parmi ces clés par le service quotidien. Quand plusieurs graphies éligibles ont la même clé, le moteur lexical retient la plus fréquente dans le corpus, puis la première par ordre lexicographique en cas d’égalité. Tous les niveaux de fréquence sont admis pour le quotidien. Pour les autres modes, `solutions(rules, filters)` peut filtrer les catégories, les formes fléchies et la fréquence d’apparition par million de mots. La validation des propositions reste indépendante de ces filtres.
+
+Pour ajouter une graphie ou une analyse, éditer `words/inclusions.tsv`. Les colonnes sont le mot, le lemme, le code grammatical, le genre, le nombre et, si nécessaire, les codes verbaux séparés par une virgule. Pour retirer une graphie des solutions, l’ajouter dans `words/exclusions.txt`. L’exclusion s’applique aussi à ses équivalents sans accents. Régénérer le fichier après chaque modification.
+
+Lexique provient d’un corpus de sous-titres. Sa couverture dépend du corpus et ses étiquettes peuvent contenir des erreurs. Les mots composés avec espaces, traits d’union ou apostrophes sont écartés par les règles de saisie. Les sigles, abréviations et noms propres sont incomplètement identifiés par la source. Les exclusions manuelles complètent le filtrage. L’option autorisant les noms propres s’applique aux analyses explicitement renseignées avec `NOM:pro`. Les formes verbales sans mode renseigné restent acceptées en proposition. Les règles de solution s’appliquent à chaque analyse indépendamment, ce qui garde par exemple `FERME` grâce à son usage comme nom.
+
 ## Arborescence
 
 | Dossier | Usage prévu |
