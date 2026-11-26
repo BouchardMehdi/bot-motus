@@ -1,0 +1,57 @@
+from unittest.mock import AsyncMock
+
+import discord
+import pytest
+
+from motus.bot import MotArenaBot
+from motus.config import ConfigurationError, Settings
+
+
+@pytest.mark.parametrize("token", ["", "remplace_par_ton_token"])
+def test_invalid_token_fails_without_discord(monkeypatch, token):
+    monkeypatch.setenv("DISCORD_TOKEN", token)
+
+    with pytest.raises(ConfigurationError, match="DISCORD_TOKEN"):
+        Settings.from_environment()
+
+
+def test_environment_settings_keep_token_out_of_repr(monkeypatch):
+    monkeypatch.setenv("DISCORD_TOKEN", "token-fictif")
+    monkeypatch.setenv("DISCORD_TEST_GUILD_ID", "123456789012345678")
+    monkeypatch.setenv("LOG_LEVEL", "debug")
+
+    settings = Settings.from_environment()
+
+    assert settings.token == "token-fictif"
+    assert "token-fictif" not in repr(settings)
+    assert settings.test_guild_id == 123456789012345678
+    assert settings.log_level == "DEBUG"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guild_id", [None, 123456789012345678])
+async def test_command_sync(monkeypatch, guild_id):
+    async with MotArenaBot(guild_id) as bot:
+        sync = AsyncMock(return_value=[])
+        monkeypatch.setattr(bot.tree, "sync", sync)
+
+        await bot.setup_hook()
+
+        guild = discord.Object(id=guild_id) if guild_id is not None else None
+        sync.assert_awaited_once_with(guild=guild)
+        assert bot.tree.get_command("aide", guild=guild) is not None
+        assert not bot.intents.message_content
+
+
+@pytest.mark.asyncio
+async def test_help_replies_privately():
+    async with MotArenaBot() as bot:
+        interaction = AsyncMock(spec=discord.Interaction)
+        command = bot.tree.get_command("aide")
+
+        await command.callback(interaction)
+
+        interaction.response.send_message.assert_awaited_once()
+        args, kwargs = interaction.response.send_message.await_args
+        assert "MotArena" in args[0]
+        assert kwargs["ephemeral"] is True
