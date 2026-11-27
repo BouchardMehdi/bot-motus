@@ -29,7 +29,7 @@ _BUTTONS = {
 }
 _ACK = {
     "join": "Tu es inscrit au duel.", "leave": "Tu as quitté le salon.",
-    "start": "Le duel a démarré. Ouvre ta grille pour jouer.", "cancel": "Le salon a été annulé.",
+    "cancel": "Le salon a été annulé.",
 }
 
 
@@ -54,6 +54,8 @@ def panel_embed(panel: DuelPanel) -> discord.Embed:
             if player.status is GameStatus.WON and player.finished_at is not None and panel.started_at is not None:
                 seconds = (player.finished_at - panel.started_at).total_seconds()
                 result += f" · {seconds:.2f} s".replace(".", ",")
+            elif player.status is not GameStatus.WON:
+                result += f" · {player.best_correct} 🟩 {player.best_present} 🟨"
             text.append(result)
         else:
             status = f" · {_PLAYER[player.status]}" if panel.status is DuelStatus.RUNNING else ""
@@ -149,10 +151,14 @@ class DuelDiscord:
             if action == "play":
                 await self.show_grid(interaction, number)
                 return
+            if action == "start":
+                await self.service.start(panel.guild_id, number, interaction.user.id)
+                await self.show_grid(interaction, number)
+                return
             if action == "results":
                 await self.show_results(interaction, panel)
                 return
-            method = {"join": self.service.join, "leave": self.service.leave, "start": self.service.start, "cancel": self.service.cancel}[action]
+            method = {"join": self.service.join, "leave": self.service.leave, "cancel": self.service.cancel}[action]
             await method(panel.guild_id, number, interaction.user.id)
             await interaction.edit_original_response(content=_ACK[action])
         except DuelError as error:

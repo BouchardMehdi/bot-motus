@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
-from motus.duel import DuelOptions, DuelPanel, DuelPlayer, DuelService, DuelStatus
+from motus.duel import DuelGrid, DuelOptions, DuelPanel, DuelPlayer, DuelService, DuelStatus
 from motus.duel_discord import DuelButton, DuelDiscord, _config_values, panel_embed, panel_view, parse_options
 from motus.game import GameStatus
 
@@ -14,6 +14,18 @@ NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
 
 def panel(status=DuelStatus.WAITING):
     return DuelPanel(1, 10, 100, 1234, 111, status, DuelOptions(), (DuelPlayer(111, GameStatus.IN_PROGRESS, 0, None, None),), NOW, None, 2)
+
+
+def interaction_for(user):
+    interaction = Mock(spec=discord.Interaction)
+    interaction.response = Mock(spec=discord.InteractionResponse)
+    interaction.response.is_done.return_value = True
+    interaction.edit_original_response = AsyncMock()
+    interaction.message = SimpleNamespace(id=1234)
+    interaction.guild_id = 10
+    interaction.channel_id = 100
+    interaction.user = SimpleNamespace(id=user)
+    return interaction
 
 
 @pytest.mark.asyncio
@@ -34,15 +46,8 @@ async def test_reconstructed_button_uses_verified_message_and_ephemeral_acknowle
     service.panel.return_value = panel()
     ui = DuelDiscord(Mock(spec=discord.Client), service)
     button = await DuelButton.from_custom_id(Mock(), Mock(), DuelButton.__discord_ui_compiled_template__.fullmatch("motus:duel:1:join"))
-    interaction = Mock(spec=discord.Interaction)
+    interaction = interaction_for(222)
     interaction.client = SimpleNamespace(duel_ui=ui)
-    interaction.response = Mock(spec=discord.InteractionResponse)
-    interaction.response.is_done.return_value = True
-    interaction.edit_original_response = AsyncMock()
-    interaction.message = SimpleNamespace(id=1234)
-    interaction.guild_id = 10
-    interaction.channel_id = 100
-    interaction.user = SimpleNamespace(id=222)
 
     await button.callback(interaction)
 
@@ -52,6 +57,24 @@ async def test_reconstructed_button_uses_verified_message_and_ephemeral_acknowle
     await button.callback(interaction)
     service.join.assert_awaited_once()
     assert "ne correspond plus" in interaction.edit_original_response.await_args.kwargs["content"]
+
+
+@pytest.mark.asyncio
+async def test_start_button_opens_the_creators_grid_directly_in_private():
+    service = Mock(spec=DuelService)
+    lobby = panel()
+    service.panel.return_value = lobby
+    service.grid.return_value = DuelGrid(1, lobby.players[0], lobby.options.words, DuelStatus.RUNNING, NOW, (), 0)
+    interaction = interaction_for(111)
+
+    await DuelDiscord(Mock(spec=discord.Client), service).public_action(interaction, 1, "start")
+
+    service.start.assert_awaited_once_with(10, 1, 111)
+    service.grid.assert_awaited_once_with(10, 1, 111)
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    reply = interaction.edit_original_response.await_args.kwargs
+    assert reply["embed"].title == "Grille du duel #1"
+    assert not reply["view"].guess.disabled
 
 
 @pytest.mark.asyncio

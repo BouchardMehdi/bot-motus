@@ -1,9 +1,12 @@
 import asyncio
+import json
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 
+import motus.database as database_module
 from motus.daily import DailyService
 from motus.database import Database
 from motus.duel import DuelError, DuelOptions, DuelService, DuelStatus
@@ -182,3 +185,66 @@ async def test_duel_never_releases_a_solution_that_becomes_the_daily_word(servic
     assert await duels.pending_panels() == [(1, lobby.number)]
     assert (await duels.panel(1, lobby.number)).solution == "pomme"
     assert (await duels.grid(1, lobby.number, 200, target=100)).attempts[0].word == "TABLE"
+
+
+@pytest.mark.asyncio
+async def test_unsolved_rank_uses_best_single_attempt_then_total_attempts(services):
+    _, daily, _, clock = services
+    guesses = ("table", "tombe", "mopes", "mélos", "train")
+    lexicon = Lexicon([noun(word) for word in (*guesses, "pomme")], exclusions=guesses)
+    service = DuelService(daily, lexicon, clock=lambda: clock[0])
+    lobby = await service.create(1, 10, 100)
+    for user in (200, 300, 400, 500, 600):
+        await service.join(1, lobby.number, user)
+    await service.start(1, lobby.number, 100)
+
+    for user, words in {
+        100: ("MÉLOS", "TOMBE"), 200: ("MOPES",), 300: ("TRAIN", "TABLE"),
+        400: ("TABLE",), 600: ("TRAIN",),
+    }.items():
+        for index, word in enumerate(words):
+            await service.play(1, lobby.number, user, word, seen=index)
+
+    clock[0] += timedelta(minutes=5)
+    panel = await service.panel(1, lobby.number)
+    assert [player.user_id for player in panel.players] == [100, 200, 400, 300, 600, 500]
+    assert [(player.best_correct, player.best_present) for player in panel.players[:2]] == [(3, 0), (1, 3)]
+
+
+@pytest.mark.asyncio
+async def test_upgrade_recalculates_archived_ranks_and_queues_the_public_panel(tmp_path, monkeypatch):
+    original = tmp_path / "migrations_v3"
+    original.mkdir()
+    for path in database_module.MIGRATIONS_PATH.glob("00[1-3]_*.sql"):
+        (original / path.name).write_bytes(path.read_bytes())
+    database = Database(tmp_path / "motus.db")
+    with monkeypatch.context() as patch:
+        patch.setattr(database_module, "MIGRATIONS_PATH", original)
+        await database.initialize()
+        async with database.transaction() as connection:
+            await connection.execute(
+                """INSERT INTO duels (id, guild_id, channel_id, message_id, owner_id, status, options, solution,
+                    solution_key, expires_at, started_at, finished_at, revision, published_revision)
+                VALUES (1, '1', '10', '500', '100', 'finished', ?, 'pomme', 'POMME',
+                    '2026-11-27T12:05:00+00:00', '2026-11-27T12:00:00+00:00', '2026-11-27T12:05:00+00:00', 2, 2)""",
+                (json.dumps(asdict(DuelOptions())),),
+            )
+            await connection.execute(
+                """INSERT INTO duel_players (duel_id, user_id, status, attempt_count, rank, finished_at) VALUES
+                (1, '100', 'expired', 1, 2, '2026-11-27T12:05:00+00:00'),
+                (1, '200', 'expired', 0, 1, '2026-11-27T12:05:00+00:00')""",
+            )
+            await connection.execute(
+                """INSERT INTO duel_attempts (duel_id, user_id, ordinal, word, tiles, submitted_at)
+                VALUES (1, '100', 1, 'TOMBE', 'absent,correct,correct,absent,correct', '2026-11-27T12:01:00+00:00')""",
+            )
+
+    await database.initialize()
+    lexicon = Lexicon([noun("pêche"), noun("pomme")])
+    current = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    daily = DailyService(database, lexicon, clock=lambda: current)
+    service = DuelService(daily, lexicon, clock=lambda: current)
+
+    panel = await service.panel(1, 1)
+    assert [(player.user_id, player.rank, player.best_correct) for player in panel.players] == [(100, 1, 3), (200, 2, 0)]
+    assert await service.pending_panels() == [(1, 1)]

@@ -52,6 +52,8 @@ class DuelPlayer:
     count: int
     finished_at: datetime | None
     rank: int | None
+    best_correct: int = 0
+    best_present: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,7 +295,7 @@ class DuelService:
                 "INSERT INTO duel_attempts (duel_id, user_id, ordinal, word, tiles, submitted_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (number, str(user), count, attempt.word, ",".join(attempt.tiles), now.isoformat()),
             )
-            updated = await self._update_player(connection, row, user, status, count, now)
+            updated = await self._update_player(connection, row, player, status, now, attempt=attempt)
             return await self._grid(connection, updated, await self._player(connection, number, user), now)
 
     async def abandon(self, guild: int, number: int, user: int) -> None:
@@ -302,16 +304,23 @@ class DuelService:
             row = await self._duel(connection, guild, number, now)
             player = await self._player(connection, number, user)
             _require_playable(row, player, player.count)
-            await self._update_player(connection, row, user, GameStatus.ABANDONED, player.count, now)
+            await self._update_player(connection, row, player, GameStatus.ABANDONED, now)
 
     async def _update_player(
-        self, connection: Connection, row: Row, user: int, status: GameStatus, count: int, now: datetime,
+        self, connection: Connection, row: Row, player: DuelPlayer, status: GameStatus, now: datetime,
+        *, attempt: Attempt | None = None,
     ) -> Row:
         number = row["id"]
         finished_at = now.isoformat() if status is not GameStatus.IN_PROGRESS else None
+        count = player.count
+        best = (player.best_correct, player.best_present)
+        if attempt is not None:
+            count += 1
+            best = max(best, (attempt.tiles.count(Tile.CORRECT), attempt.tiles.count(Tile.PRESENT)))
         await connection.execute(
-            "UPDATE duel_players SET status = ?, attempt_count = ?, finished_at = ? WHERE duel_id = ? AND user_id = ?",
-            (status.value, count, finished_at, number, str(user)),
+            """UPDATE duel_players SET status = ?, attempt_count = ?, finished_at = ?, best_correct = ?, best_present = ?
+            WHERE duel_id = ? AND user_id = ?""",
+            (status.value, count, finished_at, *best, number, str(player.user_id)),
         )
         if status is not GameStatus.IN_PROGRESS:
             if any(player.status is GameStatus.IN_PROGRESS for player in await self._players(connection, number)):
@@ -389,13 +398,12 @@ class DuelService:
 
     async def _finish(self, connection: Connection, number: int, status: DuelStatus, now: datetime) -> None:
         if status is DuelStatus.FINISHED:
-            players = await self._players(connection, number)
-            ordered = sorted(players, key=lambda player: (
-                player.status is not GameStatus.WON, player.count, player.finished_at, player.user_id,
-            ))
-            await connection.executemany("UPDATE duel_players SET rank = ? WHERE duel_id = ? AND user_id = ?", (
-                (rank, number, str(player.user_id)) for rank, player in enumerate(ordered, start=1)
-            ))
+            await connection.execute(
+                """UPDATE duel_players AS player SET rank = ranking.position
+                FROM duel_ranks AS ranking
+                WHERE ranking.duel_id = ? AND player.duel_id = ranking.duel_id AND player.user_id = ranking.user_id""",
+                (number,),
+            )
         await connection.execute(
             "UPDATE duels SET status = ?, finished_at = ?, revision = revision + 1 WHERE id = ?", (status.value, now.isoformat(), number),
         )
@@ -432,7 +440,10 @@ def _time(value: str | None) -> datetime | None:
 
 
 def _player(row: Row) -> DuelPlayer:
-    return DuelPlayer(int(row["user_id"]), GameStatus(row["status"]), row["attempt_count"], _time(row["finished_at"]), row["rank"])
+    return DuelPlayer(
+        int(row["user_id"]), GameStatus(row["status"]), row["attempt_count"], _time(row["finished_at"]), row["rank"],
+        row["best_correct"], row["best_present"],
+    )
 
 
 def _require_owner(row: Row, user: int) -> None:
