@@ -1,7 +1,9 @@
 """Salons publics persistants et interfaces privées des duels."""
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from hashlib import blake2s
 from re import Match
 
 import discord
@@ -37,8 +39,10 @@ def panel_embed(panel: DuelPanel) -> discord.Embed:
     text = [f"**{_STATE[panel.status]}** · Créateur <@{panel.owner_id}>"]
     if panel.status is DuelStatus.WAITING:
         text.append(f"{len(panel.players)}/{panel.options.capacity} joueurs · Expire {discord.utils.format_dt(panel.expires_at, 'R')}")
+        text.append("En rejoignant, tu recevras ta grille en message privé au lancement.")
     if panel.status is DuelStatus.RUNNING:
         text.append(f"Fin {discord.utils.format_dt(panel.expires_at, 'R')}")
+        text.append("Si les messages privés sont fermés, clique sur **Ouvrir ma grille**.")
     if panel.status is DuelStatus.FINISHED:
         if panel.solution is not None:
             text.append(f"Mot à trouver · **{panel.solution.upper()}**")
@@ -135,6 +139,38 @@ class DuelDiscord:
                     number, panel.message_id, panel.revision,
                     reveal_later=panel.status is DuelStatus.FINISHED and panel.solution is None,
                 )
+
+    async def sync_grids(self) -> None:
+        pending = await self.service.pending_grids()
+        deliveries = await asyncio.gather(
+            *(self._send_private_grid(guild, number, user) for guild, number, user in pending), return_exceptions=True,
+        )
+        for delivery in deliveries:
+            if isinstance(delivery, BaseException):
+                raise delivery
+
+    async def _send_private_grid(self, guild: int, number: int, user: int) -> None:
+        try:
+            grid = await self.service.grid(guild, number, user)
+        except DuelError:
+            await self.service.mark_grid_delivery(number, user, sent=False)
+            return
+        if grid.status is not DuelStatus.RUNNING or grid.player.status is not GameStatus.IN_PROGRESS:
+            await self.service.mark_grid_delivery(number, user, sent=False)
+            return
+
+        embed, view = _grid_message(self.service, grid, owner=user)
+        nonce = blake2s(f"duel:{number}:{user}".encode(), digest_size=10).hexdigest()
+        try:
+            channel = await self.client.create_dm(discord.Object(id=user))
+            await channel.send(embed=embed, view=view, nonce=nonce, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException as error:
+            if error.status >= 500 or error.status == 429:
+                logger.warning("Envoi temporairement indisponible pour une grille du duel #%s.", number)
+                return
+            await self.service.mark_grid_delivery(number, user, sent=False)
+        else:
+            await self.service.mark_grid_delivery(number, user, sent=True)
 
     async def public_action(self, interaction: discord.Interaction, number: int, action: str) -> None:
         if action != "config":
@@ -270,7 +306,7 @@ class DuelConfigModal(discord.ui.Modal):
 
 class DuelGridView(discord.ui.View):
     def __init__(self, service: DuelService, grid: DuelGrid, owner: int, target: int | None) -> None:
-        super().__init__(timeout=900)
+        super().__init__(timeout=1800)
         self.service = service
         self.grid = grid
         self.owner = owner
@@ -297,7 +333,7 @@ class DuelGridView(discord.ui.View):
 
     async def _page(self, interaction: discord.Interaction, page: int) -> None:
         await self.update(interaction, lambda: self.service.grid(
-            interaction.guild_id, self.grid.number, interaction.user.id, page=page, target=self.target,
+            self.grid.guild_id, self.grid.number, interaction.user.id, page=page, target=self.target,
         ))
 
     async def update(self, interaction: discord.Interaction, action: Callable[[], Awaitable[DuelGrid]]) -> None:
@@ -327,13 +363,21 @@ class DuelGuessModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction) -> None:
         view = self.duel_view
         await view.update(interaction, lambda: view.service.play(
-            interaction.guild_id, view.grid.number, interaction.user.id, self.word.value, seen=view.grid.player.count,
+            view.grid.guild_id, view.grid.number, interaction.user.id, self.word.value,
+            seen=view.grid.player.count, submitted_at=interaction.created_at,
         ))
 
 
 async def _edit_grid(
     interaction: discord.Interaction, service: DuelService, grid: DuelGrid, *, target: int | None = None,
 ) -> None:
+    embed, view = _grid_message(service, grid, owner=interaction.user.id, target=target)
+    await interaction.edit_original_response(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+
+
+def _grid_message(
+    service: DuelService, grid: DuelGrid, *, owner: int, target: int | None = None,
+) -> tuple[discord.Embed, DuelGridView]:
     rules = grid.words.rules
     count = grid.player.count
     progress = f"{count} essais · Illimités" if rules.max_attempts is None else f"{count}/{rules.max_attempts} essais"
@@ -346,8 +390,7 @@ async def _edit_grid(
     embed.add_field(name="Grille", value="\n".join(rows) or "Aucun essai enregistré.", inline=False)
     if grid.last_page:
         embed.set_footer(text=f"Page {grid.page + 1}/{grid.last_page + 1}")
-    await interaction.edit_original_response(embed=embed, view=DuelGridView(service, grid, interaction.user.id, target),
-                                             allowed_mentions=discord.AllowedMentions.none())
+    return embed, DuelGridView(service, grid, owner, target)
 
 
 class DuelResultsView(discord.ui.View):

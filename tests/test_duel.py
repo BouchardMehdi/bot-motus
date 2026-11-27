@@ -248,3 +248,41 @@ async def test_upgrade_recalculates_archived_ranks_and_queues_the_public_panel(t
     panel = await service.panel(1, 1)
     assert [(player.user_id, player.rank, player.best_correct) for player in panel.players] == [(100, 1, 3), (200, 2, 0)]
     assert await service.pending_panels() == [(1, 1)]
+
+
+@pytest.mark.asyncio
+async def test_tied_winners_rank_by_submission_time_even_if_processed_out_of_order(services):
+    duels, _, _, clock = services
+    lobby = await duels.create(1, 10, 100)
+    await duels.join(1, lobby.number, 200)
+    await duels.start(1, lobby.number, 100)
+    first = clock[0] + timedelta(seconds=10)
+    second = first + timedelta(milliseconds=200)
+    clock[0] += timedelta(seconds=12)
+    await duels.play(1, lobby.number, 100, "POMME", seen=0, submitted_at=second)
+    await duels.play(1, lobby.number, 200, "POMME", seen=0, submitted_at=first)
+
+    final = await duels.panel(1, lobby.number)
+    assert [(player.user_id, player.finished_at) for player in final.players] == [(200, first), (100, second)]
+
+
+@pytest.mark.asyncio
+async def test_private_grids_are_queued_at_start_and_resume_after_restart(services):
+    duels, daily, lexicon, clock = services
+    lobby = await duels.create(1, 10, 100)
+    for user in (200, 300, 400):
+        await duels.join(1, lobby.number, user)
+    await duels.leave(1, lobby.number, 400)
+    assert await duels.pending_grids() == []
+    await duels.start(1, lobby.number, 100)
+
+    db = Database(daily.database.path)
+    await db.initialize()
+    restarted_daily = DailyService(db, Lexicon([noun("pêche")]), clock=lambda: clock[0])
+    restarted = DuelService(restarted_daily, lexicon, clock=lambda: clock[0])
+    assert await restarted.pending_grids() == [(1, lobby.number, 200), (1, lobby.number, 300)]
+    await restarted.mark_grid_delivery(lobby.number, 200, sent=False)
+    assert await restarted.pending_grids() == [(1, lobby.number, 300)]
+    assert (await restarted.grid(1, lobby.number, 200)).player.user_id == 200
+    clock[0] += timedelta(minutes=5)
+    assert await restarted.pending_grids() == []

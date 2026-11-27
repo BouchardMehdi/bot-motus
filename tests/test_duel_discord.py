@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -6,7 +7,7 @@ import discord
 import pytest
 
 from motus.duel import DuelGrid, DuelOptions, DuelPanel, DuelPlayer, DuelService, DuelStatus
-from motus.duel_discord import DuelButton, DuelDiscord, _config_values, panel_embed, panel_view, parse_options
+from motus.duel_discord import DuelButton, DuelDiscord, DuelGuessModal, _config_values, panel_embed, panel_view, parse_options
 from motus.game import GameStatus
 
 NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
@@ -64,7 +65,7 @@ async def test_start_button_opens_the_creators_grid_directly_in_private():
     service = Mock(spec=DuelService)
     lobby = panel()
     service.panel.return_value = lobby
-    service.grid.return_value = DuelGrid(1, lobby.players[0], lobby.options.words, DuelStatus.RUNNING, NOW, (), 0)
+    service.grid.return_value = DuelGrid(1, 10, lobby.players[0], lobby.options.words, DuelStatus.RUNNING, NOW, (), 0)
     interaction = interaction_for(111)
 
     await DuelDiscord(Mock(spec=discord.Client), service).public_action(interaction, 1, "start")
@@ -93,3 +94,40 @@ async def test_public_sync_edits_stored_message_and_marks_revision():
     assert "En cours" in message.edit.await_args.kwargs["embed"].description
     assert message.edit.await_args.kwargs["allowed_mentions"].users is False
     service.published.assert_awaited_once_with(1, 1234, 2, reveal_later=False)
+
+
+@pytest.mark.asyncio
+async def test_auto_delivers_a_playable_dm_and_handles_a_player_with_closed_dms():
+    service = Mock(spec=DuelService)
+    service.pending_grids.return_value = [(10, 1, 222), (10, 1, 333)]
+    lobby = panel()
+
+    async def grid_for(guild, number, user):
+        return DuelGrid(number, guild, replace(lobby.players[0], user_id=user), lobby.options.words, DuelStatus.RUNNING, NOW, (), 0)
+
+    service.grid.side_effect = grid_for
+    client = Mock(spec=discord.Client)
+    delivered = SimpleNamespace(send=AsyncMock())
+    blocked = SimpleNamespace(send=AsyncMock(side_effect=discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "closed")))
+
+    async def channel_for(user):
+        return delivered if user.id == 222 else blocked
+
+    client.create_dm.side_effect = channel_for
+    await DuelDiscord(client, service).sync_grids()
+
+    assert delivered.send.await_args.kwargs["embed"].title == "Grille du duel #1"
+    acknowledgments = {(call.args, call.kwargs["sent"]) for call in service.mark_grid_delivery.await_args_list}
+    assert acknowledgments == {((1, 222), True), ((1, 333), False)}
+    view = delivered.send.await_args.kwargs["view"]
+    modal = DuelGuessModal(view)
+    modal.word = Mock(value="POMME")
+    interaction = interaction_for(222)
+    interaction.guild_id = None
+    interaction.created_at = NOW
+    service.play.return_value = view.grid
+
+    assert await modal.interaction_check(interaction)
+    await modal.on_submit(interaction)
+
+    service.play.assert_awaited_once_with(10, 1, 222, "POMME", seen=0, submitted_at=NOW)

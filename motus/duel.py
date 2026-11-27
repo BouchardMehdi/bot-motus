@@ -75,6 +75,7 @@ class DuelPanel:
 @dataclass(frozen=True, slots=True)
 class DuelGrid:
     number: int
+    guild_id: int
     player: DuelPlayer
     words: TrainingOptions
     status: DuelStatus
@@ -177,6 +178,25 @@ class DuelService:
             )
         return [(int(row["guild_id"]), row["id"]) for row in rows]
 
+    async def pending_grids(self) -> list[tuple[int, int, int]]:
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                """SELECT duel.guild_id, player.duel_id, player.user_id
+                FROM duel_players AS player JOIN duels AS duel ON duel.id = player.duel_id
+                WHERE player.grid_delivery = 'pending' AND player.status = 'in_progress'
+                    AND duel.status = 'running' AND duel.expires_at > ?
+                ORDER BY duel.started_at, player.rowid LIMIT 20""", (self._now().isoformat(),),
+            )
+        return [(int(row["guild_id"]), row["duel_id"], int(row["user_id"])) for row in rows]
+
+    async def mark_grid_delivery(self, number: int, user: int, *, sent: bool) -> None:
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                """UPDATE duel_players SET grid_delivery = ?
+                WHERE duel_id = ? AND user_id = ? AND grid_delivery = 'pending'""",
+                ("sent" if sent else "unavailable", number, str(user)),
+            )
+
     async def stats(self, user: int) -> DuelStats:
         async with self._database.connect() as connection:
             rows = await connection.execute_fetchall(
@@ -205,10 +225,16 @@ class DuelService:
             _require_waiting(row)
             players = await self._players(connection, number)
             if any(player.user_id == user for player in players):
+                await connection.execute(
+                    """UPDATE duel_players SET grid_delivery = 'subscribed'
+                    WHERE duel_id = ? AND user_id = ? AND grid_delivery = 'none'""", (number, str(user)),
+                )
                 return
             if len(players) >= _options(row).capacity:
                 raise DuelError("Le salon est complet.")
-            await connection.execute("INSERT INTO duel_players (duel_id, user_id) VALUES (?, ?)", (number, str(user)))
+            await connection.execute(
+                "INSERT INTO duel_players (duel_id, user_id, grid_delivery) VALUES (?, ?, 'subscribed')", (number, str(user)),
+            )
             await self._touch_lobby(connection, number, now)
 
     async def leave(self, guild: int, number: int, user: int) -> None:
@@ -257,6 +283,10 @@ class DuelService:
                 (solution, normalize_word(solution, ignore_accents=True), started.isoformat(),
                  (started + timedelta(minutes=options.minutes)).isoformat(), number),
             )
+            await connection.execute(
+                """UPDATE duel_players SET grid_delivery = 'pending'
+                WHERE duel_id = ? AND user_id <> ? AND grid_delivery = 'subscribed'""", (number, str(user)),
+            )
 
     async def cancel(self, guild: int, number: int, user: int) -> None:
         async with self._database.transaction() as connection:
@@ -277,7 +307,9 @@ class DuelService:
             player = await self._player(connection, number, user if target is None else target)
             return await self._grid(connection, row, player, now, page=page)
 
-    async def play(self, guild: int, number: int, user: int, word: str, *, seen: int) -> DuelGrid:
+    async def play(
+        self, guild: int, number: int, user: int, word: str, *, seen: int, submitted_at: datetime | None = None,
+    ) -> DuelGrid:
         async with self._database.transaction() as connection:
             now = self._now()
             row = await self._duel(connection, guild, number, now)
@@ -291,11 +323,15 @@ class DuelService:
             attempt = Game(row["solution"], rules).evaluate(word, is_allowed=lambda value: value == key or validator(value))
             count = seen + 1
             status = status_after_attempt(rules, attempt, count)
+            played_at = now
+            if submitted_at is not None:
+                started = datetime.fromisoformat(row["started_at"])
+                played_at = min(now, max(started, submitted_at.astimezone(UTC)))
             await connection.execute(
                 "INSERT INTO duel_attempts (duel_id, user_id, ordinal, word, tiles, submitted_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (number, str(user), count, attempt.word, ",".join(attempt.tiles), now.isoformat()),
+                (number, str(user), count, attempt.word, ",".join(attempt.tiles), played_at.isoformat()),
             )
-            updated = await self._update_player(connection, row, player, status, now, attempt=attempt)
+            updated = await self._update_player(connection, row, player, status, now, attempt=attempt, submitted_at=played_at)
             return await self._grid(connection, updated, await self._player(connection, number, user), now)
 
     async def abandon(self, guild: int, number: int, user: int) -> None:
@@ -308,10 +344,10 @@ class DuelService:
 
     async def _update_player(
         self, connection: Connection, row: Row, player: DuelPlayer, status: GameStatus, now: datetime,
-        *, attempt: Attempt | None = None,
+        *, attempt: Attempt | None = None, submitted_at: datetime | None = None,
     ) -> Row:
         number = row["id"]
-        finished_at = now.isoformat() if status is not GameStatus.IN_PROGRESS else None
+        finished_at = (submitted_at or now).isoformat() if status is not GameStatus.IN_PROGRESS else None
         count = player.count
         best = (player.best_correct, player.best_present)
         if attempt is not None:
@@ -349,7 +385,7 @@ class DuelService:
         )
         history = tuple(Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in reversed(attempts))
         return DuelGrid(
-            row["id"], player, _options(row).words, DuelStatus(row["status"]),
+            row["id"], int(row["guild_id"]), player, _options(row).words, DuelStatus(row["status"]),
             datetime.fromisoformat(row["expires_at"]), history, page,
         )
 
