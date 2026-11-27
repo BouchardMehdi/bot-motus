@@ -1,0 +1,169 @@
+"""Interface Discord des parties d’entraînement."""
+
+import logging
+from collections.abc import Awaitable, Callable
+
+import discord
+from aiosqlite import OperationalError
+from discord import app_commands
+
+from .daily_discord import check_owner, tiles_text
+from .game import GameRules, GameStatus, InvalidWordError
+from .training import (
+    MAX_ATTEMPTS, MAX_LETTERS, MIN_LETTERS, PAGE_SIZE, Difficulty, TrainingBoard, TrainingError, TrainingOptions,
+    TrainingService,
+)
+
+logger = logging.getLogger(__name__)
+_STATUS = {
+    GameStatus.IN_PROGRESS: "En cours", GameStatus.WON: "Mot trouvé !",
+    GameStatus.LOST: "Essais épuisés", GameStatus.ABANDONED: "Partie abandonnée",
+}
+_DIFFICULTY = {Difficulty.ALL: "Tous niveaux", Difficulty.COMMON: "Courants", Difficulty.INTERMEDIATE: "Intermédiaires"}
+_DATABASE_ERROR = "L’entraînement est momentanément indisponible. Réessaie dans un instant."
+
+
+def training_embed(board: TrainingBoard) -> discord.Embed:
+    rules = board.options.rules
+    limit = rules.max_attempts
+    progress = f"{board.count} essais · Illimités" if limit is None else f"{board.count}/{limit} essais"
+    accents = "stricts" if not rules.ignore_accents else "ignorés"
+    embed = discord.Embed(
+        title=f"Entraînement #{board.number}",
+        description=(f"**{_STATUS[board.status]}** · {progress}\n"
+                     f"{rules.word_length} lettres · {_DIFFICULTY[board.options.difficulty]} · Accents {accents}"),
+        color=discord.Color.green() if board.status is GameStatus.WON else discord.Color.dark_grey(),
+    )
+    if board.protected:
+        embed.add_field(name="Grille", value="Grille momentanément indisponible.", inline=False)
+        return embed
+
+    first = board.count - board.page * PAGE_SIZE - len(board.attempts) + 1
+    rows = [f"{number}. {tiles_text(attempt.tiles)}  **{attempt.word}**"
+            for number, attempt in enumerate(board.attempts, first)]
+    embed.add_field(name="Grille", value="\n".join(rows) or "Propose un mot pour commencer.", inline=False)
+    if board.last_page:
+        embed.set_footer(text=f"Page {board.page + 1}/{board.last_page + 1} · Essais les plus récents en page 1")
+    return embed
+
+
+class TrainingView(discord.ui.View):
+    def __init__(self, service: TrainingService, board: TrainingBoard, owner_id: int) -> None:
+        super().__init__(timeout=900)
+        self.service = service
+        self.board = board
+        self.owner_id = owner_id
+        active = board.status is GameStatus.IN_PROGRESS
+        self.guess.disabled = not active or board.protected
+        self.abandon.disabled = not active
+        self.replay.disabled = active
+        self.older.disabled = board.page == board.last_page or board.protected
+        self.newer.disabled = board.page == 0 or board.protected
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_owner(interaction, self.owner_id)
+
+    @discord.ui.button(label="Proposer un mot", style=discord.ButtonStyle.primary, row=0)
+    async def guess(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(TrainingModal(self))
+
+    @discord.ui.button(label="Abandonner", style=discord.ButtonStyle.secondary, row=0)
+    async def abandon(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self.update(interaction, lambda: self.service.abandon(
+            interaction.user.id, self.board.number, attempts_seen=self.board.count,
+        ))
+
+    @discord.ui.button(label="Rejouer", style=discord.ButtonStyle.success, row=0)
+    async def replay(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self.update(interaction, lambda: self.service.replay(interaction.user.id, self.board.number))
+
+    @discord.ui.button(label="Essais précédents", row=1)
+    async def older(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self.update(interaction, lambda: self.service.board(
+            interaction.user.id, self.board.number, page=self.board.page + 1,
+        ))
+
+    @discord.ui.button(label="Essais plus récents", row=1)
+    async def newer(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self.update(interaction, lambda: self.service.board(
+            interaction.user.id, self.board.number, page=self.board.page - 1,
+        ))
+
+    async def update(
+        self, interaction: discord.Interaction, action: Callable[[], Awaitable[TrainingBoard]],
+    ) -> None:
+        await interaction.response.defer()
+        try:
+            board = await action()
+        except (TrainingError, InvalidWordError) as error:
+            await interaction.followup.send(str(error), ephemeral=True)
+        except OperationalError:
+            logger.exception("Lecture ou écriture SQLite impossible pendant un entraînement.")
+            await interaction.followup.send(_DATABASE_ERROR, ephemeral=True)
+        else:
+            await _edit_board(interaction, self.service, board)
+            self.stop()
+
+
+class TrainingModal(discord.ui.Modal):
+    def __init__(self, view: TrainingView) -> None:
+        super().__init__(title="Proposer un mot", timeout=900)
+        self.training_view = view
+        self.word = discord.ui.TextInput(max_length=32)
+        self.add_item(discord.ui.Label(text=f"Ton mot de {view.board.options.rules.word_length} lettres", component=self.word))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_owner(interaction, self.training_view.owner_id)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        view = self.training_view
+        await view.update(interaction, lambda: view.service.play(
+            interaction.user.id, view.board.number, self.word.value, attempts_seen=view.board.count,
+        ))
+
+
+async def _edit_board(interaction: discord.Interaction, service: TrainingService, board: TrainingBoard) -> None:
+    await interaction.edit_original_response(embed=training_embed(board), view=TrainingView(service, board, interaction.user.id))
+
+
+def training_command(service: TrainingService) -> app_commands.Command:
+    @app_commands.command(name="entrainement", description="Lance ou reprends un entraînement solo.")
+    @app_commands.guild_only()
+    @app_commands.describe(
+        lettres="Longueur du mot (5 par défaut).", essais="Nombre maximal d’essais (7 par défaut).",
+        illimite="Active les essais illimités.", difficulte="Fréquence des solutions possibles.",
+        conjugaisons="Autorise les verbes conjugués parmi les solutions.", pluriels="Autorise les pluriels.",
+        feminins="Autorise les formes féminines.", noms_propres="Autorise les noms propres identifiés dans le lexique.",
+        accents_stricts="Distingue les lettres accentuées des lettres sans accent.",
+    )
+    @app_commands.choices(difficulte=[app_commands.Choice(name=label, value=value.value) for value, label in _DIFFICULTY.items()])
+    async def entrainement(
+        interaction: discord.Interaction,
+        lettres: app_commands.Range[int, MIN_LETTERS, MAX_LETTERS] | None = None,
+        essais: app_commands.Range[int, 1, MAX_ATTEMPTS] | None = None,
+        illimite: bool | None = None, difficulte: str | None = None,
+        conjugaisons: bool | None = None, pluriels: bool | None = None, feminins: bool | None = None,
+        noms_propres: bool | None = None, accents_stricts: bool | None = None,
+    ) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            if illimite and essais is not None:
+                raise TrainingError("Choisis un nombre d’essais ou l’option illimitée.")
+            options = None
+            values = (lettres, essais, illimite, difficulte, conjugaisons, pluriels, feminins, noms_propres, accents_stricts)
+            if any(value is not None for value in values):
+                rules = GameRules(lettres or 5, None if illimite else (essais or 7), not accents_stricts)
+                options = TrainingOptions(
+                    rules, Difficulty(difficulte or Difficulty.ALL), bool(conjugaisons), pluriels is not False,
+                    feminins is not False, bool(noms_propres),
+                )
+            board = await service.open(interaction.user.id, options)
+        except TrainingError as error:
+            await interaction.edit_original_response(content=str(error))
+        except OperationalError:
+            logger.exception("Lecture SQLite impossible à l’ouverture de l’entraînement.")
+            await interaction.edit_original_response(content=_DATABASE_ERROR)
+        else:
+            await _edit_board(interaction, service, board)
+
+    return entrainement
