@@ -1,5 +1,5 @@
-from datetime import UTC, datetime
 from dataclasses import replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -7,7 +7,7 @@ import discord
 import pytest
 
 from motus.duel import DuelGrid, DuelOptions, DuelPanel, DuelPlayer, DuelService, DuelStatus
-from motus.duel_discord import DuelButton, DuelDiscord, DuelGuessModal, _config_values, panel_embed, panel_view, parse_options
+from motus.duel_discord import DuelButton, DuelDiscord, _config_values, panel_embed, panel_view, parse_options
 from motus.game import GameStatus
 
 NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
@@ -26,6 +26,7 @@ def interaction_for(user):
     interaction.guild_id = 10
     interaction.channel_id = 100
     interaction.user = SimpleNamespace(id=user)
+    interaction.is_expired.return_value = False
     return interaction
 
 
@@ -97,37 +98,42 @@ async def test_public_sync_edits_stored_message_and_marks_revision():
 
 
 @pytest.mark.asyncio
-async def test_auto_delivers_a_playable_dm_and_handles_a_player_with_closed_dms():
+async def test_launch_replaces_each_join_response_with_its_owners_grid_in_the_lobby():
     service = Mock(spec=DuelService)
-    service.pending_grids.return_value = [(10, 1, 222), (10, 1, 333)]
     lobby = panel()
+    joined = tuple(replace(lobby.players[0], user_id=user) for user in (222, 333, 444, 555))
+    lobby = replace(lobby, players=(*lobby.players, *joined))
+    service.panel.return_value = lobby
 
     async def grid_for(guild, number, user):
         return DuelGrid(number, guild, replace(lobby.players[0], user_id=user), lobby.options.words, DuelStatus.RUNNING, NOW, (), 0)
 
     service.grid.side_effect = grid_for
     client = Mock(spec=discord.Client)
-    delivered = SimpleNamespace(send=AsyncMock())
-    blocked = SimpleNamespace(send=AsyncMock(side_effect=discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "closed")))
+    ui = DuelDiscord(client, service)
+    first, second, expired, left = (interaction_for(user) for user in (222, 333, 444, 555))
+    for interaction in (first, second, expired, left):
+        await ui.public_action(interaction, 1, "join")
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        assert "ici au lancement" in interaction.edit_original_response.await_args.kwargs["content"]
 
-    async def channel_for(user):
-        return delivered if user.id == 222 else blocked
+    await ui.sync_grids()
+    service.grid.assert_not_called()
+    await ui.public_action(interaction_for(555), 1, "leave")
+    expired.is_expired.return_value = True
+    service.panel.return_value = replace(lobby, status=DuelStatus.RUNNING, players=lobby.players[:-1])
+    await ui.sync_grids()
 
-    client.create_dm.side_effect = channel_for
-    await DuelDiscord(client, service).sync_grids()
+    assert {call.args for call in service.grid.await_args_list} == {(10, 1, 222), (10, 1, 333)}
+    for interaction in (first, second):
+        updated = interaction.edit_original_response.await_args.kwargs
+        assert updated["content"] is None
+        assert updated["embed"].title == "Grille du duel #1"
+        assert updated["view"].owner == interaction.user.id
+        assert updated["view"].grid.player.user_id == interaction.user.id
+    expired.edit_original_response.assert_awaited_once()
+    left.edit_original_response.assert_awaited_once()
+    client.create_dm.assert_not_called()
 
-    assert delivered.send.await_args.kwargs["embed"].title == "Grille du duel #1"
-    acknowledgments = {(call.args, call.kwargs["sent"]) for call in service.mark_grid_delivery.await_args_list}
-    assert acknowledgments == {((1, 222), True), ((1, 333), False)}
-    view = delivered.send.await_args.kwargs["view"]
-    modal = DuelGuessModal(view)
-    modal.word = Mock(value="POMME")
-    interaction = interaction_for(222)
-    interaction.guild_id = None
-    interaction.created_at = NOW
-    service.play.return_value = view.grid
-
-    assert await modal.interaction_check(interaction)
-    await modal.on_submit(interaction)
-
-    service.play.assert_awaited_once_with(10, 1, 222, "POMME", seen=0, submitted_at=NOW)
+    await ui.sync_grids()
+    assert service.grid.await_count == 2

@@ -267,22 +267,29 @@ async def test_tied_winners_rank_by_submission_time_even_if_processed_out_of_ord
 
 
 @pytest.mark.asyncio
-async def test_private_grids_are_queued_at_start_and_resume_after_restart(services):
-    duels, daily, lexicon, clock = services
-    lobby = await duels.create(1, 10, 100)
-    for user in (200, 300, 400):
-        await duels.join(1, lobby.number, user)
-    await duels.leave(1, lobby.number, 400)
-    assert await duels.pending_grids() == []
-    await duels.start(1, lobby.number, 100)
+async def test_migration_removes_legacy_dm_delivery_and_preserves_active_grids(tmp_path, monkeypatch):
+    original = tmp_path / "migrations_v5"
+    original.mkdir()
+    for path in database_module.MIGRATIONS_PATH.glob("00[1-5]_*.sql"):
+        (original / path.name).write_bytes(path.read_bytes())
+    database = Database(tmp_path / "motus.db")
+    now = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    daily = DailyService(database, Lexicon([noun("pêche")]), clock=lambda: now)
+    lexicon = Lexicon([noun("pomme"), noun("table")], exclusions=("table",))
+    duels = DuelService(daily, lexicon, clock=lambda: now)
+    with monkeypatch.context() as patch:
+        patch.setattr(database_module, "MIGRATIONS_PATH", original)
+        await database.initialize()
+        lobby = await duels.create(1, 10, 100)
+        await duels.join(1, lobby.number, 200)
+        await duels.start(1, lobby.number, 100)
+        await duels.play(1, lobby.number, 200, "TABLE", seen=0)
+        async with database.transaction() as connection:
+            await connection.execute("UPDATE duel_players SET grid_delivery = 'pending' WHERE user_id = '200'")
 
-    db = Database(daily.database.path)
-    await db.initialize()
-    restarted_daily = DailyService(db, Lexicon([noun("pêche")]), clock=lambda: clock[0])
-    restarted = DuelService(restarted_daily, lexicon, clock=lambda: clock[0])
-    assert await restarted.pending_grids() == [(1, lobby.number, 200), (1, lobby.number, 300)]
-    await restarted.mark_grid_delivery(lobby.number, 200, sent=False)
-    assert await restarted.pending_grids() == [(1, lobby.number, 300)]
-    assert (await restarted.grid(1, lobby.number, 200)).player.user_id == 200
-    clock[0] += timedelta(minutes=5)
-    assert await restarted.pending_grids() == []
+    await database.initialize()
+    grid = await duels.grid(1, lobby.number, 200)
+    assert grid.attempts[0].word == "TABLE"
+    async with database.connect() as connection:
+        columns = await connection.execute_fetchall("PRAGMA table_info(duel_players)")
+    assert all(row["name"] != "grid_delivery" for row in columns)

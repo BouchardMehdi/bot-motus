@@ -178,25 +178,6 @@ class DuelService:
             )
         return [(int(row["guild_id"]), row["id"]) for row in rows]
 
-    async def pending_grids(self) -> list[tuple[int, int, int]]:
-        async with self._database.connect() as connection:
-            rows = await connection.execute_fetchall(
-                """SELECT duel.guild_id, player.duel_id, player.user_id
-                FROM duel_players AS player JOIN duels AS duel ON duel.id = player.duel_id
-                WHERE player.grid_delivery = 'pending' AND player.status = 'in_progress'
-                    AND duel.status = 'running' AND duel.expires_at > ?
-                ORDER BY duel.started_at, player.rowid LIMIT 20""", (self._now().isoformat(),),
-            )
-        return [(int(row["guild_id"]), row["duel_id"], int(row["user_id"])) for row in rows]
-
-    async def mark_grid_delivery(self, number: int, user: int, *, sent: bool) -> None:
-        async with self._database.transaction() as connection:
-            await connection.execute(
-                """UPDATE duel_players SET grid_delivery = ?
-                WHERE duel_id = ? AND user_id = ? AND grid_delivery = 'pending'""",
-                ("sent" if sent else "unavailable", number, str(user)),
-            )
-
     async def stats(self, user: int) -> DuelStats:
         async with self._database.connect() as connection:
             rows = await connection.execute_fetchall(
@@ -225,16 +206,10 @@ class DuelService:
             _require_waiting(row)
             players = await self._players(connection, number)
             if any(player.user_id == user for player in players):
-                await connection.execute(
-                    """UPDATE duel_players SET grid_delivery = 'subscribed'
-                    WHERE duel_id = ? AND user_id = ? AND grid_delivery = 'none'""", (number, str(user)),
-                )
                 return
             if len(players) >= _options(row).capacity:
                 raise DuelError("Le salon est complet.")
-            await connection.execute(
-                "INSERT INTO duel_players (duel_id, user_id, grid_delivery) VALUES (?, ?, 'subscribed')", (number, str(user)),
-            )
+            await connection.execute("INSERT INTO duel_players (duel_id, user_id) VALUES (?, ?)", (number, str(user)))
             await self._touch_lobby(connection, number, now)
 
     async def leave(self, guild: int, number: int, user: int) -> None:
@@ -282,10 +257,6 @@ class DuelService:
                 revision = revision + 1 WHERE id = ?""",
                 (solution, normalize_word(solution, ignore_accents=True), started.isoformat(),
                  (started + timedelta(minutes=options.minutes)).isoformat(), number),
-            )
-            await connection.execute(
-                """UPDATE duel_players SET grid_delivery = 'pending'
-                WHERE duel_id = ? AND user_id <> ? AND grid_delivery = 'subscribed'""", (number, str(user)),
             )
 
     async def cancel(self, guild: int, number: int, user: int) -> None:
