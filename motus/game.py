@@ -81,6 +81,14 @@ def _evaluate(solution: str, guess: str) -> tuple[Tile, ...]:
     return tuple(tiles)
 
 
+def status_after_attempt(rules: GameRules, attempt: Attempt, count: int) -> GameStatus:
+    if all(tile is Tile.CORRECT for tile in attempt.tiles):
+        return GameStatus.WON
+    if rules.max_attempts is not None and count >= rules.max_attempts:
+        return GameStatus.LOST
+    return GameStatus.IN_PROGRESS
+
+
 class Game:
     def __init__(self, solution: str, rules: GameRules) -> None:
         self._rules = rules
@@ -108,19 +116,18 @@ class Game:
 
     def play(self, word: str, *, is_allowed: Callable[[str], bool]) -> Attempt:
         self._require_in_progress()
+        attempt = self.evaluate(word, is_allowed=is_allowed)
+        self._attempts.append(attempt)
+        self._status = status_after_attempt(self.rules, attempt, len(self._attempts))
+        return attempt
+
+    def evaluate(self, word: str, *, is_allowed: Callable[[str], bool]) -> Attempt:
+        """Évalue une proposition avec les règles du moteur, sans modifier l’état."""
         display_word, key = self._parse_word(word)
         if not is_allowed(key):
             raise InvalidWordError("Ce mot ne figure pas dans le dictionnaire des propositions.")
 
-        attempt = Attempt(display_word, _evaluate(self._solution, key))
-        self._attempts.append(attempt)
-
-        if key == self._solution:
-            self._status = GameStatus.WON
-        elif self.attempts_remaining == 0:
-            self._status = GameStatus.LOST
-
-        return attempt
+        return Attempt(display_word, _evaluate(self._solution, key))
 
     def abandon(self) -> None:
         self._require_in_progress()

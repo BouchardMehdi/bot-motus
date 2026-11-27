@@ -49,7 +49,7 @@ Lorsque les journaux indiquent que Motus est connecté, essayer `/motus` sur le 
 2. Cliquer sur **Proposer un mot** et saisir un mot de 5 lettres. Les accents sont ignorés pour la comparaison. Un mot inconnu ne consomme aucun essai. Chaque lettre bien placée apparaît en vert, une lettre présente ailleurs en jaune et une lettre absente ou en trop en gris.
 3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Après la partie, le bouton **Partager la grille** publie les couleurs dans le salon.
 
-Le changement de journée suit minuit à Paris. À la première ouverture de la journée, Motus choisit le mot commun à tous les serveurs et expire les anciennes parties inachevées. Les anciens formulaires sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
+Le changement de journée suit minuit à Paris. Au premier accès au quotidien ou à l’entraînement de la journée, Motus réserve le mot commun à tous les serveurs et expire les anciennes parties quotidiennes inachevées. Les anciens formulaires du quotidien sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
 
 ## Consulter un profil
 
@@ -65,6 +65,16 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 - **`/historique`** liste ses propres parties des jours précédents, y compris les parties inachevées qui ont expiré. Sélectionner une partie affiche ses essais enregistrés.
 
 Les deux commandes répondent en privé. Les boutons **Précédent** et **Suivant** permettent de parcourir les listes longues.
+
+## Jouer en entraînement
+
+Lancer `/entrainement` pour jouer en solo ou reprendre une partie en cours après un redémarrage. Pour une nouvelle partie, les réglages par défaut sont 5 lettres, 7 essais et les accents ignorés. Les options permettent de choisir de 4 à 10 lettres, de 1 à 30 essais ou les essais illimités, ainsi que les accents stricts. Les options de conjugaison, de pluriel, de féminin et de nom propre filtrent les solutions. Les noms propres disponibles dépendent des analyses du lexique.
+
+Les difficultés utilisent la fréquence des graphies dans le corpus. **Courants** correspond à au moins 10 occurrences par million, **Intermédiaires** à 1 à 9,999. **Tous niveaux** utilise l’ensemble des mots éligibles aux réglages. En cas de liste vide, changer un réglage pour élargir le choix.
+
+Les mots invalides laissent le nombre d’essais intact. Les boutons d’historique permettent de parcourir une partie longue. **Abandonner** termine la partie et **Rejouer** lance une nouvelle partie avec les mêmes réglages. Le tirage d’entraînement exclut les graphies équivalentes au mot du jour, même en mode accents stricts. Au changement de jour, le tirage quotidien privilégie les mots libres d’entraînement. Si une même solution doit être utilisée faute d’alternative pour le quotidien, la grille d’entraînement est temporairement masquée et reste abandonnable.
+
+Le profil affiche séparément les statistiques d’entraînement et celles des parties à essais illimités. Le taux de réussite et la moyenne d’essais portent sur les parties terminées, abandons compris. Les scores et séries du quotidien se calculent uniquement à partir des parties quotidiennes.
 
 ## Intégrer le moteur de jeu
 

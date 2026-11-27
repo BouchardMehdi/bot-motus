@@ -10,6 +10,7 @@ from .config import ConfigurationError, Settings
 from .daily import DailyService
 from .database import Database
 from .lexicon import Lexicon
+from .training import TrainingService
 
 logger = logging.getLogger("motus.startup")
 
@@ -32,7 +33,7 @@ async def run_bot(settings: Settings) -> None:
     database = Database(settings.database_path)
     await database.initialize()
     daily = DailyService(database, lexicon)
-    async with MotusBot(daily, settings.test_guild_id) as bot:
+    async with MotusBot(daily, settings.test_guild_id, training=TrainingService(daily, lexicon)) as bot:
         await bot.start(settings.token)
 
 
