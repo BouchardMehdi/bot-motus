@@ -92,6 +92,10 @@ class DailyService:
             raise DailyGameError("Le mot du jour a changé. Relance `/motus` pour jouer.")
         return day
 
+    async def current_solution_key(self, connection: Connection, *, now: datetime) -> str:
+        """Réserve le mot du jour dans la transaction qui prépare un autre mode."""
+        return (await self._puzzle(connection, self._day(now, None)))["solution_key"]
+
     async def _puzzle(self, connection: Connection, day: date) -> Row:
         rows = await connection.execute_fetchall("SELECT * FROM daily_words WHERE day = ?", (day.isoformat(),))
         if rows:
@@ -111,7 +115,12 @@ class DailyService:
             cycle += 1
             available = set(self._solutions)
 
-        key = choice(sorted(available))
+        active_training = await connection.execute_fetchall(
+            "SELECT DISTINCT solution_key FROM training_games WHERE status = 'in_progress' AND word_length = ?",
+            (DAILY_RULES.word_length,),
+        )
+        unreserved = available - {row["solution_key"] for row in active_training}
+        key = choice(sorted(unreserved or available))
         expires = datetime.combine(day + timedelta(days=1), time.min, PARIS).astimezone(UTC)
         return (await connection.execute_fetchall(
             """INSERT INTO daily_words (day, solution, solution_key, cycle, word_length, max_attempts,
