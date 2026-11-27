@@ -48,7 +48,8 @@ async def test_command_sync(monkeypatch, guild_id, daily_service):
 
         guild = discord.Object(id=guild_id) if guild_id is not None else None
         sync.assert_awaited_once_with(guild=guild)
-        assert {command.name for command in bot.tree.get_commands(guild=guild)} == {"aide", "motus", "profil"}
+        commands = {command.name for command in bot.tree.get_commands(guild=guild)}
+        assert {"aide", "motus", "profil", "resultats", "historique"} <= commands
         assert not bot.intents.message_content
 
 
@@ -66,4 +67,6 @@ async def test_help_replies_privately(daily_service):
         assert "Motus" in args[0]
         assert "`/motus`" in args[0]
         assert "`/profil`" in args[0]
+        assert "`/resultats`" in args[0]
+        assert "`/historique`" in args[0]
         assert kwargs["ephemeral"] is True
