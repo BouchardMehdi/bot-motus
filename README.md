@@ -59,6 +59,13 @@ Les statistiques portent sur les parties quotidiennes terminées par une victoir
 
 Le profil calcule les points à partir des parties sauvegardées avec `motus.scoring.daily_points`. Ce barème peut aussi servir au calcul des classements pour obtenir le même total.
 
+## Consulter les résultats et l’historique
+
+- **`/resultats`** réunit les parties terminées de tous les serveurs, de la plus récente à la plus ancienne. Sélectionner une partie affiche sa grille. Pendant la journée, les propositions détaillées sont réservées aux joueurs qui ont eux-mêmes trouvé le mot du jour. Les autres voient les couleurs, le statut et le nombre d’essais. Après minuit à Paris, utiliser l’option **jour** au format `JJ/MM/AAAA` pour consulter une journée passée et ses propositions.
+- **`/historique`** liste ses propres parties des jours précédents, y compris les parties inachevées qui ont expiré. Sélectionner une partie affiche ses essais enregistrés.
+
+Les deux commandes répondent en privé. Les boutons **Précédent** et **Suivant** permettent de parcourir les listes longues.
+
 ## Intégrer le moteur de jeu
 
 `motus.game` fournit `Game` et les règles `DAILY_RULES` du quotidien (5 lettres, 7 essais, accents ignorés). Pour les autres modes, `GameRules` permet de choisir la longueur, le traitement des accents et le nombre d’essais. `max_attempts=None` rend les essais illimités.

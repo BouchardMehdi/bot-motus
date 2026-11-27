@@ -23,7 +23,7 @@ _STATUS = {
 _DATABASE_ERROR = "La partie est momentanément indisponible. Réessaie dans un instant."
 
 
-def _tiles_text(tiles: tuple[Tile, ...]) -> str:
+def tiles_text(tiles: tuple[Tile, ...]) -> str:
     return "".join(_COLORS[tile] for tile in tiles)
 
 
@@ -45,7 +45,7 @@ def board_embed(board: DailyBoard) -> discord.Embed:
     limit = board.rules.max_attempts
     assert limit is not None
     used = len(board.attempts)
-    rows = [f"{_tiles_text(attempt.tiles)}  **{attempt.word}**" for attempt in board.attempts]
+    rows = [f"{tiles_text(attempt.tiles)}  **{attempt.word}**" for attempt in board.attempts]
     rows.extend(["⬜" * board.rules.word_length] * (limit - used))
     status = _STATUS[board.status]
     embed = discord.Embed(
@@ -62,14 +62,14 @@ def share_text(board: DailyBoard) -> str:
     if board.status not in _SHAREABLE:
         raise DailyGameError("Termine ta partie avant de partager ta grille.")
     result = len(board.attempts) if board.status is GameStatus.WON else "X"
-    rows = "\n".join(_tiles_text(attempt.tiles) for attempt in board.attempts)
+    rows = "\n".join(tiles_text(attempt.tiles) for attempt in board.attempts)
     return f"🧩 Motus #{board.number} · {result}/{board.rules.max_attempts}\n\n{rows}"
 
 
-async def _check_owner(interaction: discord.Interaction, owner_id: int) -> bool:
+async def check_owner(interaction: discord.Interaction, owner_id: int) -> bool:
     if interaction.user.id == owner_id:
         return True
-    await interaction.response.send_message("Cette grille appartient à un autre joueur.", ephemeral=True)
+    await interaction.response.send_message("Cette interface appartient à un autre joueur.", ephemeral=True)
     return False
 
 
@@ -84,7 +84,7 @@ class DailyView(discord.ui.View):
         self._sharing = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        return await _check_owner(interaction, self.owner_id)
+        return await check_owner(interaction, self.owner_id)
 
     @discord.ui.button(label="Proposer un mot", style=discord.ButtonStyle.primary)
     async def guess(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -124,7 +124,7 @@ class GuessModal(discord.ui.Modal):
         self.add_item(discord.ui.Label(text=f"Ton mot de {view.board.rules.word_length} lettres", component=self.word))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        return await _check_owner(interaction, self.daily_view.owner_id)
+        return await check_owner(interaction, self.daily_view.owner_id)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
