@@ -70,6 +70,7 @@ class DuelPanel:
     started_at: datetime | None
     revision: int
     solution: str | None = None
+    time_elapsed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +178,17 @@ class DuelService:
                 AND (revision > published_revision OR reveal_after <= ?) ORDER BY id""", (now.isoformat(),),
             )
         return [(int(row["guild_id"]), row["id"]) for row in rows]
+
+    async def pending_announcements(self) -> list[tuple[int, int]]:
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                "SELECT guild_id, id FROM duels WHERE announcement_pending = 1 ORDER BY id",
+            )
+        return [(int(row["guild_id"]), row["id"]) for row in rows]
+
+    async def mark_announced(self, number: int) -> None:
+        async with self._database.transaction() as connection:
+            await connection.execute("UPDATE duels SET announcement_pending = 0 WHERE id = ?", (number,))
 
     async def stats(self, user: int) -> DuelStats:
         async with self._database.connect() as connection:
@@ -370,6 +382,7 @@ class DuelService:
             row["id"], int(row["guild_id"]), int(row["channel_id"]), int(row["message_id"]) if row["message_id"] else None,
             int(row["owner_id"]), status, _options(row), players, datetime.fromisoformat(row["expires_at"]), _time(row["started_at"]),
             row["revision"], row["solution"] if reveal else None,
+            status is DuelStatus.FINISHED and row["finished_at"] == row["expires_at"],
         )
 
     async def _duel(self, connection: Connection, guild: int, number: int, now: datetime) -> Row:
@@ -412,7 +425,9 @@ class DuelService:
                 (number,),
             )
         await connection.execute(
-            "UPDATE duels SET status = ?, finished_at = ?, revision = revision + 1 WHERE id = ?", (status.value, now.isoformat(), number),
+            """UPDATE duels SET status = ?, finished_at = ?, revision = revision + 1, announcement_pending = ?
+            WHERE id = ?""",
+            (status.value, now.isoformat(), int(status is DuelStatus.FINISHED), number),
         )
 
     @staticmethod

@@ -7,7 +7,7 @@ import discord
 import pytest
 
 from motus.duel import DuelGrid, DuelOptions, DuelPanel, DuelPlayer, DuelService, DuelStatus
-from motus.duel_discord import DuelButton, DuelDiscord, _config_values, panel_embed, panel_view, parse_options
+from motus.duel_discord import DuelButton, DuelDiscord, _config_values, duel_commands, panel_embed, panel_view, parse_options
 from motus.game import GameStatus
 
 NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
@@ -21,7 +21,7 @@ def interaction_for(user):
     interaction = Mock(spec=discord.Interaction)
     interaction.response = Mock(spec=discord.InteractionResponse)
     interaction.response.is_done.return_value = True
-    interaction.edit_original_response = AsyncMock()
+    interaction.edit_original_response = AsyncMock(return_value=SimpleNamespace(id=100000 + user))
     interaction.message = SimpleNamespace(id=1234)
     interaction.guild_id = 10
     interaction.channel_id = 100
@@ -137,3 +137,78 @@ async def test_launch_replaces_each_join_response_with_its_owners_grid_in_the_lo
 
     await ui.sync_grids()
     assert service.grid.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_deadline_refreshes_open_grids_and_old_button_cannot_open_guess_modal(monkeypatch):
+    monkeypatch.setattr(discord.utils, "utcnow", lambda: NOW)
+    service = Mock(spec=DuelService)
+    lobby = panel()
+    player = lobby.players[0]
+    running = DuelGrid(1, 10, player, lobby.options.words, DuelStatus.RUNNING, NOW, (), 0)
+    timed_out = replace(player, status=GameStatus.EXPIRED, rank=1)
+    finished = replace(running, status=DuelStatus.FINISHED, player=timed_out)
+    service.grid.side_effect = [running, finished, finished]
+    service.panel.return_value = replace(lobby, status=DuelStatus.FINISHED, time_elapsed=True)
+    ui = DuelDiscord(Mock(spec=discord.Client), service)
+    original = interaction_for(111)
+
+    await ui.show_grid(original, 1)
+    old_view = original.edit_original_response.await_args.kwargs["view"]
+    await ui.sync_grids()
+
+    ended = original.edit_original_response.await_args.kwargs
+    assert ended["view"].guess.disabled
+    assert "Temps écoulé" in ended["embed"].description
+    reply = interaction_for(111)
+    await old_view.guess.callback(reply)
+    reply.response.send_modal.assert_not_called()
+    assert reply.edit_original_response.await_args.kwargs["view"].guess.disabled
+
+
+@pytest.mark.asyncio
+async def test_end_announcement_and_results_command_publish_in_the_duel_channel():
+    service = Mock(spec=DuelService)
+    finished = replace(panel(DuelStatus.FINISHED), solution="pomme", time_elapsed=True)
+    service.panel.return_value = finished
+    service.pending_announcements.side_effect = [[(10, 1)], []]
+    client = Mock(spec=discord.Client)
+    channel = client.get_partial_messageable.return_value
+    channel.send = AsyncMock()
+    ui = DuelDiscord(client, service)
+
+    await ui.sync_announcements()
+    await ui.sync_announcements()
+    channel.send.assert_awaited_once()
+    payload = channel.send.await_args.kwargs
+    assert "Temps écoulé" in payload["content"]
+    assert "POMME" in payload["embed"].description
+    client.get_partial_messageable.assert_called_once_with(100)
+    service.mark_announced.assert_awaited_once_with(1)
+
+    interaction = interaction_for(999)
+    await duel_commands(ui).get_command("resultats").callback(interaction, numero=1)
+    interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
+    assert "POMME" in interaction.edit_original_response.await_args.kwargs["embed"].description
+
+    other_channel = interaction_for(999)
+    other_channel.channel_id = 200
+    await duel_commands(ui).get_command("resultats").callback(other_channel, numero=1)
+    assert "embed" not in other_channel.edit_original_response.await_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_any_reader_can_open_private_details_from_the_public_result_card():
+    service = Mock(spec=DuelService)
+    player = DuelPlayer(111, GameStatus.WON, 3, NOW, 1)
+    service.panel.return_value = replace(panel(DuelStatus.FINISHED), players=(player,), solution="pomme")
+    client = Mock(spec=discord.Client)
+    client.user = SimpleNamespace(id=1111)
+    ui = DuelDiscord(client, service)
+    reader = interaction_for(999)
+    reader.message = SimpleNamespace(id=4321, author=SimpleNamespace(id=1111), webhook_id=None)
+
+    await ui.public_action(reader, 1, "results")
+
+    reader.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    assert reader.edit_original_response.await_args.kwargs["view"].owner == 999

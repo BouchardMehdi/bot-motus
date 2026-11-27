@@ -96,6 +96,7 @@ async def test_unlimited_duel_ranks_attempts_then_time_and_releases_grids(servic
 
     final = await duels.panel(1, lobby.number)
     assert final.solution == "pomme"
+    assert not final.time_elapsed
     assert [(player.user_id, player.rank) for player in final.players] == [(300, 1), (200, 2), (100, 3)]
     assert (await duels.grid(1, lobby.number, 200, target=100)).attempts[-1].word == "POMME"
     stats = await duels.stats(300)
@@ -133,7 +134,12 @@ async def test_restart_keeps_grid_deadline_and_pending_message_updates(services)
     assert await restarted.pending_panels() == [(1, lobby.number)]
     final = await restarted.panel(1, lobby.number)
     assert final.status is DuelStatus.FINISHED
+    assert final.time_elapsed
     assert {player.status for player in final.players} == {GameStatus.EXPIRED, GameStatus.ABANDONED}
+    assert next(player for player in final.players if player.user_id == 100).count == 1
+    assert await restarted.pending_announcements() == [(1, lobby.number)]
+    await restarted.mark_announced(lobby.number)
+    assert await restarted.pending_announcements() == []
     await restarted.published(lobby.number, 456, final.revision)
     assert await restarted.pending_panels() == []
     await restarted.forget_message(lobby.number, 456)

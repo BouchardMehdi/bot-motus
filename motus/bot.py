@@ -68,6 +68,7 @@ class MotusBot(discord.Client):
     async def _duel_updates(self) -> None:
         try:
             await self.duel_ui.sync_panels()
+            await self.duel_ui.sync_announcements()
             await self.duel_ui.sync_grids()
         except OperationalError:
             logger.exception("Impossible de synchroniser les salons de duel avec SQLite.")
