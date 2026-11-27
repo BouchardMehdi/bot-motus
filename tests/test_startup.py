@@ -7,6 +7,7 @@ from motus.bot import MotusBot
 from motus.config import ConfigurationError, Settings
 from motus.daily import DailyService
 from motus.database import Database
+from motus.duel import DuelService
 from motus.training import TrainingService
 
 
@@ -41,7 +42,7 @@ def test_environment_settings_keep_token_out_of_repr(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("guild_id", [None, 123456789012345678])
 async def test_command_sync(monkeypatch, guild_id, daily_service):
-    async with MotusBot(daily_service, guild_id, training=Mock(spec=TrainingService)) as bot:
+    async with MotusBot(daily_service, guild_id, training=Mock(spec=TrainingService), duels=Mock(spec=DuelService)) as bot:
         sync = AsyncMock(return_value=[])
         monkeypatch.setattr(bot.tree, "sync", sync)
 
@@ -50,13 +51,13 @@ async def test_command_sync(monkeypatch, guild_id, daily_service):
         guild = discord.Object(id=guild_id) if guild_id is not None else None
         sync.assert_awaited_once_with(guild=guild)
         commands = {command.name for command in bot.tree.get_commands(guild=guild)}
-        assert {"aide", "motus", "profil", "resultats", "historique", "entrainement"} <= commands
+        assert {"aide", "motus", "profil", "resultats", "historique", "entrainement", "duel"} <= commands
         assert not bot.intents.message_content
 
 
 @pytest.mark.asyncio
 async def test_help_replies_privately(daily_service):
-    async with MotusBot(daily_service, training=Mock(spec=TrainingService)) as bot:
+    async with MotusBot(daily_service, training=Mock(spec=TrainingService), duels=Mock(spec=DuelService)) as bot:
         interaction = Mock(spec=discord.Interaction)
         interaction.response = Mock(spec=discord.InteractionResponse)
         command = bot.tree.get_command("aide")
@@ -71,4 +72,5 @@ async def test_help_replies_privately(daily_service):
         assert "`/resultats`" in args[0]
         assert "`/historique`" in args[0]
         assert "`/entrainement`" in args[0]
+        assert "`/duel creer`" in args[0]
         assert kwargs["ephemeral"] is True

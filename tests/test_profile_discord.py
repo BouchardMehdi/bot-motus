@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
+from motus.duel import DuelService, DuelStats
 from motus.profile import ProfileService, ProfileStats
 from motus.profile_discord import profile_command, profile_embed
 from motus.training import TrainingCounts, TrainingService, TrainingStats
@@ -21,17 +22,20 @@ async def test_profile_command_reads_selected_player_and_replies_privately(other
     service.get.return_value = ProfileStats((1, 0, 1, 0, 0, 0, 0), 1, 12, 1, 2)
     training = Mock(spec=TrainingService)
     training.stats.return_value = TrainingStats(TrainingCounts(2, 1, 1, 8), TrainingCounts(1, 0, 1, 6))
+    duels = Mock(spec=DuelService)
+    duels.stats.return_value = DuelStats(wins=1, losses=1, podiums=2, average_attempts=3.0)
     interaction = Mock(spec=discord.Interaction)
     interaction.user = caller
     interaction.response = Mock(spec=discord.InteractionResponse)
     interaction.edit_original_response = AsyncMock()
 
-    await profile_command(service, training).callback(interaction, joueur=other_member)
+    await profile_command(service, training, duels).callback(interaction, joueur=other_member)
 
     target = other_member if other_member is not None else caller
     interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     service.get.assert_awaited_once_with(target.id)
     training.stats.assert_awaited_once_with(target.id)
+    duels.stats.assert_awaited_once_with(target.id)
     embed = interaction.edit_original_response.await_args.kwargs["embed"]
     assert embed.author.name == target.display_name
     assert "66,67 %" in embed.fields[0].value
@@ -39,6 +43,7 @@ async def test_profile_command_reads_selected_player_and_replies_privately(other
     assert "7 essais · **0**" in embed.fields[2].value
     assert "Réussites · **2**" in embed.fields[3].value
     assert "Parties terminées · **2**" in embed.fields[4].value
+    assert "Podiums · **2**" in embed.fields[5].value
 
 
 def test_empty_profile_explains_missing_statistics():

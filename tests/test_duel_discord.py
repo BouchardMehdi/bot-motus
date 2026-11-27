@@ -1,0 +1,72 @@
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import discord
+import pytest
+
+from motus.duel import DuelOptions, DuelPanel, DuelPlayer, DuelService, DuelStatus
+from motus.duel_discord import DuelButton, DuelDiscord, _config_values, panel_embed, panel_view, parse_options
+from motus.game import GameStatus
+
+NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
+
+
+def panel(status=DuelStatus.WAITING):
+    return DuelPanel(1, 10, 100, 1234, 111, status, DuelOptions(), (DuelPlayer(111, GameStatus.IN_PROGRESS, 0, None, None),), NOW, None, 2)
+
+
+@pytest.mark.asyncio
+async def test_configuration_and_persistent_public_controls():
+    text = "\n".join(f"{key}={value}" for key, value in _config_values(DuelOptions()).items())
+    assert parse_options(text) == DuelOptions()
+    assert parse_options(text.replace("essais=7", "essais=0")).words.rules.max_attempts is None
+    view = panel_view(panel())
+    assert view.is_persistent()
+    assert {item.custom_id.rsplit(":", 1)[1] for item in view.children} == {"join", "leave", "config", "start", "cancel"}
+    assert "1/10 joueurs" in panel_embed(panel()).description
+    assert panel_view(panel(DuelStatus.EXPIRED)) is None
+
+
+@pytest.mark.asyncio
+async def test_reconstructed_button_uses_verified_message_and_ephemeral_acknowledgment():
+    service = Mock(spec=DuelService)
+    service.panel.return_value = panel()
+    ui = DuelDiscord(Mock(spec=discord.Client), service)
+    button = await DuelButton.from_custom_id(Mock(), Mock(), DuelButton.__discord_ui_compiled_template__.fullmatch("motus:duel:1:join"))
+    interaction = Mock(spec=discord.Interaction)
+    interaction.client = SimpleNamespace(duel_ui=ui)
+    interaction.response = Mock(spec=discord.InteractionResponse)
+    interaction.response.is_done.return_value = True
+    interaction.edit_original_response = AsyncMock()
+    interaction.message = SimpleNamespace(id=1234)
+    interaction.guild_id = 10
+    interaction.channel_id = 100
+    interaction.user = SimpleNamespace(id=222)
+
+    await button.callback(interaction)
+
+    service.join.assert_awaited_once_with(10, 1, 222)
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    interaction.message.id = 9876
+    await button.callback(interaction)
+    service.join.assert_awaited_once()
+    assert "ne correspond plus" in interaction.edit_original_response.await_args.kwargs["content"]
+
+
+@pytest.mark.asyncio
+async def test_public_sync_edits_stored_message_and_marks_revision():
+    service = Mock(spec=DuelService)
+    service.pending_panels.return_value = [(10, 1)]
+    service.panel.return_value = panel(DuelStatus.RUNNING)
+    client = Mock(spec=discord.Client)
+    message = client.get_partial_messageable.return_value.get_partial_message.return_value
+    message.edit = AsyncMock()
+
+    await DuelDiscord(client, service).sync_panels()
+
+    client.get_partial_messageable.assert_called_once_with(100)
+    client.get_partial_messageable.return_value.get_partial_message.assert_called_once_with(1234)
+    assert "En cours" in message.edit.await_args.kwargs["embed"].description
+    assert message.edit.await_args.kwargs["allowed_mentions"].users is False
+    service.published.assert_awaited_once_with(1, 1234, 2, reveal_later=False)

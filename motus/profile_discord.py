@@ -6,6 +6,8 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
+from .duel import DuelService, DuelStats
+from .duel_discord import options_text
 from .profile import ProfileService, ProfileStats
 from .training import TrainingCounts, TrainingService
 
@@ -58,8 +60,25 @@ def _training_summary(counts: TrainingCounts) -> str:
     )
 
 
-def profile_command(service: ProfileService, training: TrainingService) -> app_commands.Command:
-    @app_commands.command(name="profil", description="Consulte les statistiques du quotidien et de l’entraînement.")
+def _add_duel_fields(embed: discord.Embed, stats: DuelStats) -> None:
+    rate = f"{100 * stats.wins / stats.played:.2f}".replace(".", ",") + " %" if stats.played else "—"
+    average = f"{stats.average_attempts:.2f}".replace(".", ",") if stats.average_attempts is not None else "—"
+    embed.add_field(name="Duels", value=(
+        f"Duels terminés · **{stats.played}** · Podiums · **{stats.podiums}**\n"
+        f"Victoires · **{stats.wins}** · Défaites · **{stats.losses}** · Abandons · **{stats.abandoned}**\n"
+        f"Taux de victoire · **{rate}** · Essais moyens · **{average}**"
+    ), inline=False)
+    if stats.timings:
+        groups = []
+        for timing in stats.timings[:4]:
+            average = f"{timing.average:.2f}".replace(".", ",")
+            best = f"{timing.best:.2f}".replace(".", ",")
+            groups.append(f"{options_text(timing.options)}\nMoyen · **{average} s** · Meilleur · **{best} s**")
+        embed.add_field(name="Temps des configurations récentes", value="\n\n".join(groups), inline=False)
+
+
+def profile_command(service: ProfileService, training: TrainingService, duels: DuelService) -> app_commands.Command:
+    @app_commands.command(name="profil", description="Consulte les statistiques du quotidien, de l’entraînement et des duels.")
     @app_commands.guild_only()
     @app_commands.describe(joueur="Consulter le profil d’un autre membre du serveur.")
     async def profil(interaction: discord.Interaction, joueur: discord.Member | None = None) -> None:
@@ -68,6 +87,7 @@ def profile_command(service: ProfileService, training: TrainingService) -> app_c
         try:
             stats = await service.get(player.id)
             training_stats = await training.stats(player.id)
+            duel_stats = await duels.stats(player.id)
         except OperationalError:
             logger.exception("Lecture SQLite impossible pour le profil.")
             await interaction.edit_original_response(content="Le profil est momentanément indisponible. Réessaie dans un instant.")
@@ -75,6 +95,7 @@ def profile_command(service: ProfileService, training: TrainingService) -> app_c
             embed = profile_embed(player, stats)
             embed.add_field(name="Entraînement", value=_training_summary(training_stats.all_games), inline=False)
             embed.add_field(name="Dont entraînements à essais illimités", value=_training_summary(training_stats.unlimited), inline=False)
+            _add_duel_fields(embed, duel_stats)
             await interaction.edit_original_response(embed=embed)
 
     return profil
