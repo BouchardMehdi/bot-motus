@@ -20,13 +20,30 @@ class DailyGameError(ValueError):
     """Une interaction ne correspond plus à la partie quotidienne."""
 
 
+
+class Player :
+        def __init__(
+            self,
+            name : str ,
+            nbAttempts : int,
+            rank : int,
+            id : str,
+            gameTime : str,
+        ): 
+            self.name = name
+            self.nbAttempts = nbAttempts
+            self.rank =rank
+            self.gameTime = gameTime
+            self.id = id
+
 @dataclass(frozen=True, slots=True)
 class DailyBoard:
     number: int
     day: date
     rules: GameRules
     status: GameStatus
-    attempts: tuple[Attempt, ...]
+    attempts: tuple[Attempt, ...] 
+    players : list [Player]
 
 
 class DailyService:
@@ -47,6 +64,82 @@ class DailyService:
         if not self._solutions:
             raise ValueError("Le lexique ne contient aucune solution quotidienne.")
 
+    #calcul de la durée de la partie pour le joueur
+    async def calculteGameDuration(self):
+         async with self.database.transaction() as connection:
+            debut = await connection.execute ("FETCH debutTime[id]")
+            end = await connection.execute ("FETCH debutTime[id]")
+            gameDuration = end-debut
+            await connection.execute(
+                 """INSERT INTO daily_games (day_id, user_id, status, duration)
+                     VALUES (?, ?, 'in_progress', ?) ON CONFLICT (day_id, user_id) DO NOTHING""",
+                    gameDuration #champ gameDuration à créer dans la table joueur de la bdd
+            )
+            #commande SQl a modifier
+
+    #calcul du rang du joueur après la fin de sa partie
+    async def calculteRanking(self,player, players):
+        async with self.database.transaction() as connection:
+            player.rank = 1
+            
+            for p in players :
+                if (p.id != player.id):  
+                    if (p.attempts < player["attempts"]):     #calcul du rang en fonction du nombre d'essais
+                        player.rank +=1                     
+                    elif (p.attempts == player.attempts) :    #départage si player a fait le même nombre d'essais qu'1 autre joueur ou plus
+                        if (player.gameTime > p.gameTime) :
+                            player.rank +=1                
+                                                              #Si player a fait le même nombre d'essais et le même temps qu'1 autre joueur ou plus => égalité
+            await connection.execute("INSERT .... ",(rank))   #maj des rank dans la bdd
+
+   #Récupérer les joueurs dans la bdd
+    async def GetPlayers(self, day: date) -> list[Player]:
+        async with self.database.transaction() as connection:
+            playerRows = await connection.execute_fetchall(
+                """
+                SELECT
+                    g.user_id,
+                    COUNT(a.ordinal) AS attempts,
+                    g.finished_at
+                FROM daily_games AS g
+                JOIN daily_words AS w ON w.id = g.day_id
+                LEFT JOIN daily_attempts AS a
+                    ON a.day_id = g.day_id
+                   AND a.user_id = g.user_id
+                WHERE w.day = ?
+                  AND g.status = 'won'
+                GROUP BY g.day_id, g.user_id
+                ORDER BY attempts ASC, g.finished_at ASC
+                """,
+                (day.isoformat(),),
+            )
+
+            return [
+                Player(
+                    user_id=row["user_id"],
+                    attempts=row["attempts"],
+                    rank=row["rank"],
+                    game_time=row["finished_at"],
+                )
+            for row in enumerate(playerRows, start=1)
+            ]
+
+    
+    #Maj du classement à chaque partie d'un joueur
+    async def updateRanking (self) :
+        players = self.GetPlayers
+        for player in players :
+            self.calculteRanking(player)
+            async with self.database.transaction() as connection:
+                await connection.execute(
+                    "INSERT INTO players (day_id, user_id,status) \
+                    VALUES (?,?, 'rank',?)",
+                    player.rank
+                )
+        players.sort(key = lambda player : player.rank ) #tri de la liste des joueurs par ordre de leur rang -> tester le cas ou 2 joueurs ont le même rang
+        return players
+
+    #initialisation de la partie
     async def open(self, user_id: int, *, expected_day: date | None = None) -> DailyBoard:
         async with self.database.transaction() as connection:
             now = self._clock().astimezone(UTC)
@@ -61,6 +154,7 @@ class DailyService:
             game = await self._game(connection, puzzle, player)
             return self._board(puzzle, day, game)
 
+    #déroulé du jeu
     async def play(self, user_id: int, word: str, *, day: date, attempts_seen: int) -> DailyBoard:
         async with self.database.transaction() as connection:
             now = self._clock().astimezone(UTC)
@@ -84,7 +178,9 @@ class DailyService:
                     """UPDATE daily_games SET status = ?, finished_at = ? WHERE day_id = ? AND user_id = ?""",
                     (game.status.value, timestamp, puzzle["id"], player),
                 )
-            return self._board(puzzle, day, game)
+                self.calculteGameDuration()
+                players = await self.updateRanking()
+            return self._board(puzzle, day, game, players)
 
     def _day(self, now: datetime, expected_day: date | None) -> date:
         day = now.astimezone(PARIS).date()
@@ -137,5 +233,17 @@ class DailyService:
         )
 
     @staticmethod
-    def _board(puzzle: Row, day: date, game: Game) -> DailyBoard:
-        return DailyBoard(puzzle["id"], day, game.rules, game.status, game.attempts)
+    def _board(puzzle: Row, day: date, game: Game, players : list [Player]) -> DailyBoard:
+        return DailyBoard(puzzle["id"], day, game.rules, game.status, game.attempts, players)
+
+
+   
+
+    
+      
+
+    
+
+
+
+    
