@@ -76,6 +76,17 @@ Les mots invalides laissent le nombre d’essais intact. Les boutons d’histori
 
 Le profil affiche séparément les statistiques d’entraînement et celles des parties à essais illimités. Le taux de réussite et la moyenne d’essais portent sur les parties terminées, abandons compris. Les scores et séries du quotidien se calculent uniquement à partir des parties quotidiennes.
 
+## Jouer en duel
+
+1. Lancer `/duel creer` dans un salon où Motus peut **voir le salon**, **envoyer des messages**, **intégrer des liens** et **lire l’historique des messages**. Dans un fil, Motus doit aussi pouvoir y envoyer des messages. Le créateur est inscrit d’office. Un salon sans activité expire après 15 minutes.
+2. Les autres joueurs cliquent sur **Rejoindre**. Le créateur peut modifier les réglages dans le formulaire **Configurer**. Par défaut, le duel dure 5 minutes et accueille jusqu’à 10 joueurs. Les limites sont de 1 à 30 minutes, 2 à 20 joueurs, 4 à 10 lettres et 1 à 30 essais. Saisir `essais=0` pour choisir les essais illimités. Les difficultés et les filtres du lexique suivent les réglages de l’entraînement.
+3. Le créateur clique sur **Lancer la partie** à partir de deux joueurs et reçoit sa grille privée dans le salon. La confirmation de chaque joueur inscrit avec **Rejoindre** se transforme en grille dans ce même salon. Chaque grille est visible uniquement par son joueur. Après un redémarrage du bot ou si la réponse d’inscription a expiré, **Ouvrir ma grille** ou `/duel reprendre` avec le numéro du duel donne accès à la même partie. Le mot et le délai sont communs. `/duel abandonner` permet de quitter une partie en cours.
+4. Dès que tout le monde a terminé ou que le délai est écoulé, Motus publie un message de fin avec le mot et le classement dans le salon. Les grilles ouvertes sont clôturées et les nouvelles propositions sont refusées. Les joueurs qui ont trouvé passent en tête, classés par nombre d’essais croissant. À nombre d’essais égal, gagne le premier à avoir envoyé la bonne réponse depuis le départ commun. Pour les autres, Motus compare le meilleur essai, d’abord le nombre de lettres vertes, puis le nombre de lettres jaunes. À égalité, un joueur qui a proposé au moins un mot passe devant ceux qui n’ont rien joué, puis le nombre total d’essais départage. `/duel resultats` publie de nouveau le classement dans le salon du duel. **Voir les grilles** ouvre le détail en privé.
+
+Le délai et les propositions survivent au redémarrage. Les boutons du salon restent utilisables après reconnexion. Si le message du salon a été supprimé, le créateur peut le republier avec `/duel salon numero:`. Motus écarte les équivalents sans accents du mot du jour au lancement et protège les grilles si une collision survient au changement de jour.
+
+Dans `/profil`, la victoire en duel est réservée au premier joueur classé qui a trouvé le mot. Les temps moyen et record portent sur les résolutions réussies, regroupées par réglages. Le profil affiche les quatre configurations réussies les plus récentes.
+
 ## Intégrer le moteur de jeu
 
 `motus.game` fournit `Game` et les règles `DAILY_RULES` du quotidien (5 lettres, 7 essais, accents ignorés). Pour les autres modes, `GameRules` permet de choisir la longueur, le traitement des accents et le nombre d’essais. `max_attempts=None` rend les essais illimités.

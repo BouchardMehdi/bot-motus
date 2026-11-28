@@ -115,11 +115,12 @@ class DailyService:
             cycle += 1
             available = set(self._solutions)
 
-        active_training = await connection.execute_fetchall(
-            "SELECT DISTINCT solution_key FROM training_games WHERE status = 'in_progress' AND word_length = ?",
-            (DAILY_RULES.word_length,),
+        reserved_solutions = await connection.execute_fetchall(
+            """SELECT solution_key FROM training_games WHERE status = 'in_progress' AND word_length = ?
+            UNION SELECT solution_key FROM duels WHERE expires_at > ? AND status IN ('running', 'finished')""",
+            (DAILY_RULES.word_length, datetime.combine(day, time.min, PARIS).astimezone(UTC).isoformat()),
         )
-        unreserved = available - {row["solution_key"] for row in active_training}
+        unreserved = available - {row["solution_key"] for row in reserved_solutions}
         key = choice(sorted(unreserved or available))
         expires = datetime.combine(day + timedelta(days=1), time.min, PARIS).astimezone(UTC)
         return (await connection.execute_fetchall(
