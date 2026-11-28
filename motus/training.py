@@ -10,7 +10,7 @@ from sqlite3 import Row
 from aiosqlite import Connection
 
 from .daily import DailyService
-from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, normalize_word, status_after_attempt
+from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon, SolutionFilters
 
 PAGE_SIZE = 7
@@ -67,6 +67,7 @@ class TrainingBoard:
     attempts: tuple[Attempt, ...]
     page: int
     protected: bool = False
+    keyboard: dict[str, Tile] | None = None
 
     @property
     def last_page(self) -> int:
@@ -220,13 +221,23 @@ class TrainingService:
         page = max(0, min(page, (count - 1) // PAGE_SIZE))
         protected = await self._protected(connection, row, now)
         attempts = ()
+        keyboard = None
+        options = _options(row)
         if not protected:
             history = await connection.execute_fetchall(
                 "SELECT word, tiles FROM training_attempts WHERE game_id = ? ORDER BY ordinal DESC LIMIT ? OFFSET ?",
                 (row["id"], PAGE_SIZE, page * PAGE_SIZE),
             )
             attempts = tuple(Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in reversed(history))
-        return TrainingBoard(row["id"], _options(row), GameStatus(row["status"]), count, attempts, page, protected)
+            if count > PAGE_SIZE:
+                played = await connection.execute_fetchall(
+                    "SELECT DISTINCT word, tiles FROM training_attempts WHERE game_id = ?", (row["id"],),
+                )
+                keyboard = best_letter_tiles(
+                    (Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in played),
+                    ignore_accents=options.rules.ignore_accents,
+                )
+        return TrainingBoard(row["id"], options, GameStatus(row["status"]), count, attempts, page, protected, keyboard)
 
     @staticmethod
     async def _active(connection: Connection, user_id: int) -> Row | None:

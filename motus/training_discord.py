@@ -7,8 +7,9 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
-from .daily_discord import check_owner, tiles_text
+from .daily_discord import check_owner
 from .game import GameRules, GameStatus, InvalidWordError
+from .grid_discord import attempt_file
 from .training import (
     MAX_ATTEMPTS, MAX_LETTERS, MIN_LETTERS, PAGE_SIZE, Difficulty, TrainingBoard, TrainingError, TrainingOptions,
     TrainingService,
@@ -38,10 +39,6 @@ def training_embed(board: TrainingBoard) -> discord.Embed:
         embed.add_field(name="Grille", value="Grille momentanément indisponible.", inline=False)
         return embed
 
-    first = board.count - board.page * PAGE_SIZE - len(board.attempts) + 1
-    rows = [f"{number}. {tiles_text(attempt.tiles)}  **{attempt.word}**"
-            for number, attempt in enumerate(board.attempts, first)]
-    embed.add_field(name="Grille", value="\n".join(rows) or "Propose un mot pour commencer.", inline=False)
     if board.last_page:
         embed.set_footer(text=f"Page {board.page + 1}/{board.last_page + 1} · Essais les plus récents en page 1")
     return embed
@@ -123,7 +120,17 @@ class TrainingModal(discord.ui.Modal):
 
 
 async def _edit_board(interaction: discord.Interaction, service: TrainingService, board: TrainingBoard) -> None:
-    await interaction.edit_original_response(embed=training_embed(board), view=TrainingView(service, board, interaction.user.id))
+    embed = training_embed(board)
+    attachments = []
+    if not board.protected:
+        rules = board.options.rules
+        row_count = len(board.attempts) if board.page else min(PAGE_SIZE, rules.max_attempts or PAGE_SIZE)
+        first = board.count - board.page * PAGE_SIZE - len(board.attempts) + 1
+        attachments.append(attempt_file(
+            embed, board.attempts, rules, row_count=row_count, first=first, keyboard=board.keyboard,
+            active=board.status is GameStatus.IN_PROGRESS,
+        ))
+    await interaction.edit_original_response(embed=embed, attachments=attachments, view=TrainingView(service, board, interaction.user.id))
 
 
 async def _open_training(

@@ -1,19 +1,17 @@
 """Commande et interface Discord du mot du jour."""
 
 import logging
-from string import ascii_uppercase
 
 import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
 from .daily import DailyBoard, DailyGameError, DailyService
-from .game import GameFinishedError, GameStatus, InvalidWordError, Tile, normalize_word
+from .game import GameFinishedError, GameStatus, InvalidWordError
+from .grid_discord import attempt_file, grid_file
 
 logger = logging.getLogger(__name__)
 
-_COLORS = {Tile.CORRECT: "🟩", Tile.PRESENT: "🟨", Tile.ABSENT: "⬛"}
-_PRIORITIES = {None: 0, Tile.ABSENT: 1, Tile.PRESENT: 2, Tile.CORRECT: 3}
 _SHAREABLE = {GameStatus.WON, GameStatus.LOST}
 _STATUS = {
     GameStatus.IN_PROGRESS: "En cours",
@@ -23,47 +21,38 @@ _STATUS = {
 _DATABASE_ERROR = "La partie est momentanément indisponible. Réessaie dans un instant."
 
 
-def tiles_text(tiles: tuple[Tile, ...]) -> str:
-    return "".join(_COLORS[tile] for tile in tiles)
-
-
-def _keyboard(board: DailyBoard) -> str:
-    best: dict[str, Tile] = {}
-    for attempt in board.attempts:
-        key = normalize_word(attempt.word, ignore_accents=board.rules.ignore_accents)
-        for letter, tile in zip(key, attempt.tiles, strict=True):
-            if _PRIORITIES[tile] > _PRIORITIES[best.get(letter)]:
-                best[letter] = tile
-
-    alphabet = ascii_uppercase + "ÆŒ"
-    alphabet += "".join(sorted(best.keys() - set(alphabet)))
-    letters = [f"{_COLORS.get(best.get(letter), '⬜')}{letter}" for letter in alphabet]
-    return "\n".join(" ".join(letters[index:index + 7]) for index in range(0, len(letters), 7))
-
-
 def board_embed(board: DailyBoard) -> discord.Embed:
     limit = board.rules.max_attempts
     assert limit is not None
     used = len(board.attempts)
-    rows = [f"{tiles_text(attempt.tiles)}  **{attempt.word}**" for attempt in board.attempts]
-    rows.extend(["⬜" * board.rules.word_length] * (limit - used))
     status = f"Mot trouvé · {board.solution}" if board.solution else _STATUS[board.status]
-    embed = discord.Embed(
+    progress = f"{used}/{limit} essais"
+    if board.status is GameStatus.IN_PROGRESS:
+        progress += f" · {limit - used} restants"
+    return discord.Embed(
         title=f"🧩 Motus #{board.number}",
-        description=f"**{status}** · {used}/{limit} essais utilisés · {limit - used} restants",
+        description=f"**{status}** · {progress}",
         color=discord.Color.green() if board.status is GameStatus.WON else discord.Color.dark_grey(),
     )
-    embed.add_field(name="Grille", value="\n".join(rows), inline=False)
-    embed.add_field(name="Clavier", value=_keyboard(board), inline=False)
-    return embed
 
 
 def share_text(board: DailyBoard) -> str:
     if board.status not in _SHAREABLE:
         raise DailyGameError("Termine ta partie avant de partager ta grille.")
     result = len(board.attempts) if board.status is GameStatus.WON else "X"
-    rows = "\n".join(tiles_text(attempt.tiles) for attempt in board.attempts)
-    return f"🧩 Motus #{board.number} · {result}/{board.rules.max_attempts}\n\n{rows}"
+    return f"🧩 Motus #{board.number} · {result}/{board.rules.max_attempts}"
+
+
+async def _edit_board(interaction: discord.Interaction, service: DailyService, board: DailyBoard) -> None:
+    limit = board.rules.max_attempts
+    assert limit is not None
+    embed = board_embed(board)
+    attachment = attempt_file(
+        embed, board.attempts, board.rules, row_count=limit, active=board.status is GameStatus.IN_PROGRESS,
+    )
+    await interaction.edit_original_response(
+        embed=embed, attachments=[attachment], view=DailyView(service, board, interaction.user.id),
+    )
 
 
 async def check_owner(interaction: discord.Interaction, owner_id: int) -> bool:
@@ -100,7 +89,13 @@ class DailyView(discord.ui.View):
         try:
             await interaction.response.send_message("Préparation de ta grille…", ephemeral=True)
             board = await self.service.open(interaction.user.id, expected_day=self.board.day)
-            await interaction.followup.send(share_text(board), ephemeral=False)
+            embed = discord.Embed(title=share_text(board))
+            limit = board.rules.max_attempts
+            assert limit is not None
+            attachment = grid_file(
+                embed, tuple(attempt.tiles for attempt in board.attempts), columns=board.rules.word_length, row_count=limit,
+            )
+            await interaction.followup.send(embed=embed, file=attachment, ephemeral=False)
             published = True
         except DailyGameError as error:
             await interaction.edit_original_response(content=str(error))
@@ -109,7 +104,9 @@ class DailyView(discord.ui.View):
             await interaction.edit_original_response(content=_DATABASE_ERROR)
         except discord.HTTPException:
             if interaction.response.is_done():
-                await interaction.edit_original_response(content="Impossible de partager la grille dans ce salon.")
+                await interaction.edit_original_response(
+                    content="Impossible de partager la grille. Vérifie que Motus peut joindre des fichiers dans ce salon.",
+                )
         else:
             await interaction.edit_original_response(content="Ta grille a été partagée.")
         finally:
@@ -139,9 +136,7 @@ class GuessModal(discord.ui.Modal):
             logger.exception("Écriture SQLite impossible pour une proposition quotidienne.")
             await interaction.followup.send(_DATABASE_ERROR, ephemeral=True)
         else:
-            await interaction.edit_original_response(
-                embed=board_embed(board), view=DailyView(view.service, board, interaction.user.id),
-            )
+            await _edit_board(interaction, view.service, board)
             view.stop()
 
 
@@ -153,9 +148,7 @@ async def open_daily(interaction: discord.Interaction, service: DailyService) ->
         logger.exception("Lecture SQLite impossible pour la partie quotidienne.")
         await interaction.edit_original_response(content=_DATABASE_ERROR)
     else:
-        await interaction.edit_original_response(
-            embed=board_embed(board), view=DailyView(service, board, interaction.user.id),
-        )
+        await _edit_board(interaction, service, board)
 
 
 def daily_command(service: DailyService) -> app_commands.Command:

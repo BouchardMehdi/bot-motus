@@ -27,11 +27,11 @@ def test_colors_only_payload_has_no_words_and_displays_paris_time():
     grid = ResultGrid(ENTRY, ((Tile.CORRECT,) * 5,), None)
     embed = grid_embed(grid, "Camille")
 
-    assert embed.fields[0].value == "🟩🟩🟩🟩🟩"
+    assert "POMME" not in embed.description
     assert embed.author.name == "Camille"
     assert "11:00:00 (Paris)" in embed.description
     assert "minuit" in embed.footer.text
-    assert grid_embed(ResultGrid(ENTRY, grid.tiles, ("POMME",)), "Camille").fields[0].value.endswith("**POMME**")
+    assert grid_embed(ResultGrid(ENTRY, grid.tiles, ("POMME",), solution="POMME"), "Camille").description.endswith("**POMME**")
 
 
 @pytest.mark.asyncio
@@ -75,7 +75,29 @@ async def test_view_checks_owner_and_loads_grid_again_for_the_viewer():
     await select.callback(owner)
     service.result_grid.assert_awaited_once_with(123, 456, DAY)
     owner.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
-    assert owner.edit_original_response.await_args.kwargs["embed"].fields[0].value == "🟩🟩🟩🟩🟩"
+    reply = owner.edit_original_response.await_args.kwargs
+    assert reply["embed"].image.url == "attachment://grille-motus.png"
+    assert "Essai 1 · bien placée" in reply["attachments"][0].description
+    assert "POMME" not in reply["attachments"][0].description
+
+
+@pytest.mark.asyncio
+async def test_history_date_opens_the_callers_grid_with_its_revealed_words():
+    service = Mock(spec=ResultsService)
+    service.history_grid.return_value = ResultGrid(ENTRY, ((Tile.CORRECT,) * 5,), ("POMME",), solution="POMME")
+    view = ResultsView(service, ResultsPage(None, 0, (ENTRY,), False), 456)
+    interaction = interaction_for(456)
+    await view.choose_date.callback(interaction)
+    modal = interaction.response.send_modal.await_args.args[0]
+    modal.day = SimpleNamespace(value="27/11/2026")
+    submitted = interaction_for(456)
+
+    await modal.on_submit(submitted)
+
+    service.history_grid.assert_awaited_once_with(456, DAY)
+    reply = submitted.edit_original_response.await_args.kwargs
+    assert "POMME" in reply["embed"].description
+    assert "Essai 1 POMME" in reply["attachments"][0].description
 
 
 @pytest.mark.asyncio

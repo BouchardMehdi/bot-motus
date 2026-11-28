@@ -9,7 +9,8 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
-from .daily_discord import check_owner, tiles_text
+from .daily_discord import check_owner
+from .grid_discord import attempt_file
 from .duel import DuelEntry, DuelError, DuelGrid, DuelOptions, DuelPanel, DuelService, DuelStatus
 from .game import GameRules, GameStatus, InvalidWordError
 from .training import PAGE_SIZE, Difficulty, TrainingError, TrainingOptions
@@ -201,7 +202,7 @@ class DuelDiscord:
             try:
                 finished = await self.service.grid(grid.guild_id, grid.number, interaction.user.id, page=grid.page)
             except DuelError:
-                await interaction.edit_original_response(content="Le duel est terminé.", embed=None, view=None)
+                await interaction.edit_original_response(content="Le duel est terminé.", embed=None, view=None, attachments=[])
             else:
                 await self.edit_grid(interaction, finished)
         except discord.HTTPException as error:
@@ -318,8 +319,16 @@ class DuelDiscord:
         await _run_action(interaction, reply)
 
     async def edit_grid(self, interaction: discord.Interaction, grid: DuelGrid, *, target: int | None = None) -> None:
+        embed = grid_embed(grid)
+        rules = grid.words.rules
+        row_count = len(grid.attempts) if grid.page else min(PAGE_SIZE, rules.max_attempts or PAGE_SIZE)
+        first = grid.player.count - grid.page * PAGE_SIZE - len(grid.attempts) + 1
+        attachment = attempt_file(
+            embed, grid.attempts, rules, row_count=row_count, first=first, keyboard=grid.keyboard,
+            active=grid.status is DuelStatus.RUNNING and grid.player.status is GameStatus.IN_PROGRESS,
+        )
         message = await interaction.edit_original_response(
-            content=None, embed=grid_embed(grid), view=DuelGridView(self, grid, interaction.user.id, target),
+            content=None, embed=embed, attachments=[attachment], view=DuelGridView(self, grid, interaction.user.id, target),
             allowed_mentions=discord.AllowedMentions.none(),
         )
         if grid.status is DuelStatus.RUNNING and target is None:
@@ -491,9 +500,6 @@ def grid_embed(grid: DuelGrid) -> discord.Embed:
     elif grid.status is DuelStatus.FINISHED:
         text += "\nLe duel est terminé. Les résultats sont affichés dans le salon."
     embed = discord.Embed(title=f"Grille du duel #{grid.number}", description=text)
-    first = count - grid.page * PAGE_SIZE - len(grid.attempts) + 1
-    rows = [f"{index}. {tiles_text(attempt.tiles)}  **{attempt.word}**" for index, attempt in enumerate(grid.attempts, first)]
-    embed.add_field(name="Grille", value="\n".join(rows) or "Aucun essai enregistré.", inline=False)
     if grid.last_page:
         embed.set_footer(text=f"Page {grid.page + 1}/{grid.last_page + 1}")
     return embed

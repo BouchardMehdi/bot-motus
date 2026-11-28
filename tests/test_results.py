@@ -42,6 +42,7 @@ async def test_current_day_permissions_and_release_at_midnight(services):
     for viewer in (234, 345, 567):
         grid = await results.result_grid(viewer, 123, winner.day)
         assert grid.words is None
+        assert grid.solution is None
         assert grid.result.status is GameStatus.WON
         assert grid.result.attempts == 2
         assert grid.tiles[-1] == (Tile.CORRECT,) * 5
@@ -54,7 +55,9 @@ async def test_current_day_permissions_and_release_at_midnight(services):
         await results.results(winner.day + timedelta(days=1))
 
     clock[0] += timedelta(minutes=1)
-    assert (await results.result_grid(234, 123, winner.day)).words == ("TABLE", "POMME")
+    revealed = await results.result_grid(234, 123, winner.day)
+    assert revealed.words == ("TABLE", "POMME")
+    assert revealed.solution == "POMME"
     today = await play(daily, 890, "POMME")
     assert (await results.result_grid(123, 890, today.day)).words is None
 
@@ -98,4 +101,5 @@ async def test_paginated_results_and_history_have_no_duplicates(services):
     first = await results.history(10)
     second = await results.history(10, page=1)
     assert first.has_next and not second.has_next
+    assert len(first.entries) == 5
     assert [entry.number for entry in (*first.entries, *second.entries)] == list(range(9, 0, -1))

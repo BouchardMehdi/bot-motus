@@ -3,9 +3,10 @@ from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
+from PIL import Image
 
 from motus.daily import DailyBoard, DailyGameError, DailyService
-from motus.game import DAILY_RULES, Game, GameStatus, InvalidWordError
+from motus.game import DAILY_RULES, Game, GameStatus, InvalidWordError, Tile, best_letter_tiles
 from motus.daily_discord import DailyView, GuessModal, board_embed, daily_command, share_text
 
 
@@ -26,14 +27,12 @@ def interaction_for(user_id):
 
 
 def test_board_shows_seven_rows_and_best_color_for_each_letter():
-    embed = board_embed(make_board(["MEMES", "TABLE"]))
-    grid, keyboard = embed.fields
-
-    assert len(grid.value.splitlines()) == 7
-    assert "🟨🟨🟩⬛⬛  **MEMES**" in grid.value
-    assert "🟩M" in keyboard.value
-    assert "🟩E" in keyboard.value
-    assert "⬛S" in keyboard.value
+    board = make_board(["MEMES", "TABLE"])
+    embed = board_embed(board)
+    keyboard = best_letter_tiles(board.attempts, ignore_accents=True)
+    assert keyboard["M"] is Tile.CORRECT
+    assert keyboard["E"] is Tile.CORRECT
+    assert keyboard["S"] is Tile.ABSENT
     assert "5 restants" in embed.description
 
 
@@ -42,7 +41,7 @@ def test_share_contains_only_colored_tiles_and_result():
         share_text(make_board(["MEMES"]))
 
     win = share_text(make_board(["MEMES", "POMME"]))
-    assert win == "🧩 Motus #1 · 2/7\n\n🟨🟨🟩⬛⬛\n🟩🟩🟩🟩🟩"
+    assert win == "🧩 Motus #1 · 2/7"
     assert "X/7" in share_text(make_board(["TABLE"] * 7))
 
 
@@ -56,7 +55,10 @@ async def test_slash_command_creates_private_grid_for_invoking_player():
 
     interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     service.open.assert_awaited_once_with(123)
-    view = interaction.edit_original_response.await_args.kwargs["view"]
+    response = interaction.edit_original_response.await_args.kwargs
+    view = response["view"]
+    assert response["embed"].image.url == "attachment://grille-motus.png"
+    assert response["attachments"][0].description == "Lignes 1 à 7 à jouer."
     assert view.owner_id == 123
     assert not view.guess.disabled
     assert view.share.disabled
@@ -104,7 +106,7 @@ async def test_modal_handles_invalid_word_before_updating_same_grid():
 @pytest.mark.asyncio
 async def test_completed_grid_shares_publicly_once_from_same_view():
     service = Mock(spec=DailyService)
-    service.open.return_value = make_board(["POMME"])
+    service.open.return_value = make_board(["MEMES", "TABLE", "TABLE", "POMME"])
     view = DailyView(service, service.open.return_value, owner_id=123)
     interaction = interaction_for(123)
 
@@ -112,4 +114,13 @@ async def test_completed_grid_shares_publicly_once_from_same_view():
     await view.share.callback(interaction_for(123))
 
     service.open.assert_awaited_once_with(123, expected_day=view.board.day)
-    interaction.followup.send.assert_awaited_once_with(share_text(view.board), ephemeral=False)
+    interaction.followup.send.assert_awaited_once()
+    shared = interaction.followup.send.await_args.kwargs
+    assert shared["ephemeral"] is False
+    assert shared["embed"].title.endswith("4/7")
+    assert shared["embed"].image.url == f"attachment://{shared['file'].filename}"
+    assert "POMME" not in shared["file"].description
+    assert "Lignes 5 à 7 sans proposition." in shared["file"].description
+    with Image.open(shared["file"].fp) as image:
+        assert image.getpixel((90, 374)) == (33, 107, 78)
+        assert {image.getpixel((90, y)) for y in (484, 594, 704)} == {(30, 38, 51)}

@@ -63,6 +63,17 @@ def normalize_word(word: str, *, ignore_accents: bool) -> str:
     return unicodedata.normalize("NFC", word)
 
 
+def best_letter_tiles(attempts: Iterable[Attempt], *, ignore_accents: bool) -> dict[str, Tile]:
+    priority = {None: 0, Tile.ABSENT: 1, Tile.PRESENT: 2, Tile.CORRECT: 3}
+    best: dict[str, Tile] = {}
+    for attempt in attempts:
+        letters = normalize_word(attempt.word, ignore_accents=ignore_accents)
+        for letter, tile in zip(letters, attempt.tiles, strict=True):
+            if priority[tile] > priority[best.get(letter)]:
+                best[letter] = tile
+    return best
+
+
 def _evaluate(solution: str, guess: str) -> tuple[Tile, ...]:
     tiles = [Tile.ABSENT] * len(solution)
     unmatched = Counter()

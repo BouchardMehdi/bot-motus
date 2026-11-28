@@ -12,7 +12,7 @@ from sqlite3 import Row
 from aiosqlite import Connection
 
 from .daily import PARIS, DailyService
-from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, normalize_word, status_after_attempt
+from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon
 from .training import PAGE_SIZE, Difficulty, TrainingOptions
 
@@ -91,6 +91,7 @@ class DuelGrid:
     expires_at: datetime
     attempts: tuple[Attempt, ...]
     page: int
+    keyboard: dict[str, Tile] | None = None
 
     @property
     def last_page(self) -> int:
@@ -389,9 +390,20 @@ class DuelService:
             (row["id"], str(player.user_id), PAGE_SIZE, page * PAGE_SIZE),
         )
         history = tuple(Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in reversed(attempts))
+        words = _options(row).words
+        keyboard = None
+        if player.count > PAGE_SIZE:
+            played = await connection.execute_fetchall(
+                "SELECT DISTINCT word, tiles FROM duel_attempts WHERE duel_id = ? AND user_id = ?",
+                (row["id"], str(player.user_id)),
+            )
+            keyboard = best_letter_tiles(
+                (Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in played),
+                ignore_accents=words.rules.ignore_accents,
+            )
         return DuelGrid(
-            row["id"], int(row["guild_id"]), player, _options(row).words, DuelStatus(row["status"]),
-            datetime.fromisoformat(row["expires_at"]), history, page,
+            row["id"], int(row["guild_id"]), player, words, DuelStatus(row["status"]),
+            datetime.fromisoformat(row["expires_at"]), history, page, keyboard,
         )
 
     async def _panel(self, connection: Connection, row: Row, now: datetime) -> DuelPanel:
