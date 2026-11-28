@@ -1,4 +1,5 @@
 import logging
+from datetime import UTC, datetime
 
 import discord
 from aiosqlite import OperationalError
@@ -9,6 +10,7 @@ from .daily import DailyService
 from .daily_discord import daily_command
 from .duel import DuelService
 from .duel_discord import DuelButton, DuelDiscord, duel_commands
+from .panel_discord import MotusPanelButton, PanelDiscord, help_command, rules_command
 from .profile import ProfileService
 from .profile_discord import profile_command
 from .results import ResultsService
@@ -19,20 +21,6 @@ from .training_discord import training_command
 logger = logging.getLogger(__name__)
 
 
-@app_commands.command(name="aide", description="Affiche l’aide de Motus.")
-@app_commands.guild_only()
-async def help_command(interaction: discord.Interaction) -> None:
-    await interaction.response.send_message(
-        "Bienvenue sur **Motus**, le jeu de lettres en français !\n"
-        "`/motus` ouvre ta grille privée du mot du jour. Tu as 7 essais pour trouver un mot de 5 lettres.\n"
-        "`/profil` affiche tes statistiques et tes séries de victoires.\n"
-        "`/resultats` affiche les grilles terminées. `/historique` retrouve tes anciennes parties.\n"
-        "`/entrainement` lance ou reprend une partie solo avec tes réglages.\n"
-        "`/duel creer` ouvre un salon multijoueur.",
-        ephemeral=True,
-    )
-
-
 class MotusBot(discord.Client):
     def __init__(
         self, daily: DailyService, test_guild_id: int | None = None, *, training: TrainingService, duels: DuelService,
@@ -40,18 +28,21 @@ class MotusBot(discord.Client):
         super().__init__(intents=discord.Intents.none())
         self.tree = app_commands.CommandTree(self)
         self.test_guild = discord.Object(id=test_guild_id) if test_guild_id else None
-        self.tree.add_command(help_command)
-        self.tree.add_command(daily_command(daily))
-        self.tree.add_command(profile_command(ProfileService(daily.database), training, duels))
+        self.duel_ui = DuelDiscord(self, duels)
         results = ResultsService(daily.database)
+        profiles = ProfileService(daily.database)
+        self.panel_ui = PanelDiscord(self, daily, training, self.duel_ui, profiles, results)
+        self.tree.add_command(help_command(self.panel_ui))
+        self.tree.add_command(rules_command)
+        self.tree.add_command(daily_command(daily))
+        self.tree.add_command(profile_command(profiles, training, duels))
         self.tree.add_command(results_command(results))
         self.tree.add_command(history_command(results))
         self.tree.add_command(training_command(training))
-        self.duel_ui = DuelDiscord(self, duels)
         self.tree.add_command(duel_commands(self.duel_ui))
 
     async def setup_hook(self) -> None:
-        self.add_dynamic_items(DuelButton)
+        self.add_dynamic_items(DuelButton, MotusPanelButton)
         if self.test_guild is not None:
             self.tree.copy_global_to(guild=self.test_guild)
 
@@ -63,6 +54,15 @@ class MotusBot(discord.Client):
         logger.info("Motus est connecté à Discord.")
         if not self._duel_updates.is_running():
             self._duel_updates.start()
+        if not self._daily_announcements.is_running():
+            self._daily_announcements.start()
+
+    @tasks.loop(minutes=1)
+    async def _daily_announcements(self) -> None:
+        try:
+            await self.panel_ui.sync_daily_announcements(datetime.now(UTC))
+        except OperationalError:
+            logger.exception("Impossible de synchroniser les annonces du mot du jour avec SQLite.")
 
     @tasks.loop(seconds=3)
     async def _duel_updates(self) -> None:
@@ -75,4 +75,5 @@ class MotusBot(discord.Client):
 
     async def close(self) -> None:
         self._duel_updates.cancel()
+        self._daily_announcements.cancel()
         await super().close()

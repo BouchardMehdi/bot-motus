@@ -273,6 +273,22 @@ async def test_tied_winners_rank_by_submission_time_even_if_processed_out_of_ord
 
 
 @pytest.mark.asyncio
+async def test_game_menu_lists_visible_lobbies_and_the_players_active_duels(services):
+    duels, _, _, _ = services
+    local = await duels.create(1, 10, 100)
+    other_channel = await duels.create(1, 11, 200)
+    other_guild = await duels.create(2, 10, 100)
+    for lobby in (local, other_channel, other_guild):
+        await duels.attach_message(lobby.guild_id, lobby.number, lobby.owner_id, lobby.channel_id, 300 + lobby.number)
+
+    assert [entry.number for entry in await duels.available_in(1, 10, 400)] == [local.number]
+    await duels.join(1, other_channel.number, 400)
+    await duels.start(1, other_channel.number, 200)
+    assert [entry.number for entry in await duels.available_in(1, 10, 400)] == [other_channel.number, local.number]
+    assert [entry.number for entry in await duels.available_in(1, 10, 500)] == [local.number]
+
+
+@pytest.mark.asyncio
 async def test_migration_removes_legacy_dm_delivery_and_preserves_active_grids(tmp_path, monkeypatch):
     original = tmp_path / "migrations_v5"
     original.mkdir()

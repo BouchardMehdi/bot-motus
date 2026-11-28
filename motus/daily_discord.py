@@ -145,19 +145,23 @@ class GuessModal(discord.ui.Modal):
             view.stop()
 
 
+async def open_daily(interaction: discord.Interaction, service: DailyService) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        board = await service.open(interaction.user.id)
+    except OperationalError:
+        logger.exception("Lecture SQLite impossible pour la partie quotidienne.")
+        await interaction.edit_original_response(content=_DATABASE_ERROR)
+    else:
+        await interaction.edit_original_response(
+            embed=board_embed(board), view=DailyView(service, board, interaction.user.id),
+        )
+
+
 def daily_command(service: DailyService) -> app_commands.Command:
     @app_commands.command(name="motus", description="Joue ou reprends le mot du jour de Motus.")
     @app_commands.guild_only()
     async def motus(interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            board = await service.open(interaction.user.id)
-        except OperationalError:
-            logger.exception("Lecture SQLite impossible pour la partie quotidienne.")
-            await interaction.edit_original_response(content=_DATABASE_ERROR)
-        else:
-            await interaction.edit_original_response(
-                embed=board_embed(board), view=DailyView(service, board, interaction.user.id),
-            )
+        await open_daily(interaction, service)
 
     return motus

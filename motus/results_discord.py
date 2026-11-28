@@ -95,6 +95,8 @@ class ResultsView(discord.ui.View):
         self.owner_id = owner_id
         self.previous.disabled = page.index == 0
         self.next.disabled = not page.has_next
+        if page.day is None:
+            self.remove_item(self.choose_date)
         if page.entries:
             self.add_item(GridSelect(self))
 
@@ -108,6 +110,10 @@ class ResultsView(discord.ui.View):
     @discord.ui.button(label="Suivant", style=discord.ButtonStyle.secondary, row=1)
     async def next(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._navigate(interaction, self.page.index + 1 if self.page.has_next else self.page.index)
+
+    @discord.ui.button(label="Autre date", style=discord.ButtonStyle.secondary, row=1)
+    async def choose_date(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(ResultsDateModal(self.service, self.owner_id))
 
     async def _navigate(self, interaction: discord.Interaction, index: int) -> None:
         await interaction.response.defer()
@@ -156,10 +162,44 @@ async def _player_name(interaction: discord.Interaction, user_id: int) -> str:
 
 
 async def _edit_page(interaction: discord.Interaction, service: ResultsService, page: ResultsPage) -> None:
-    view = ResultsView(service, page, interaction.user.id) if page.entries or page.index else None
+    view = ResultsView(service, page, interaction.user.id) if page.day is not None or page.entries or page.index else None
     await interaction.edit_original_response(
         embed=page_embed(page), view=view, allowed_mentions=discord.AllowedMentions.none(),
     )
+
+
+class ResultsDateModal(discord.ui.Modal):
+    def __init__(self, service: ResultsService, owner_id: int) -> None:
+        super().__init__(title="Voir les résultats d’une autre journée", timeout=900)
+        self.service = service
+        self.owner_id = owner_id
+        self.day = discord.ui.TextInput(placeholder="JJ/MM/AAAA", max_length=10)
+        self.add_item(discord.ui.Label(text="Date", component=self.day))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_owner(interaction, self.owner_id)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await show_daily_results(interaction, self.service, jour=self.day.value)
+
+
+async def show_daily_results(interaction: discord.Interaction, service: ResultsService, *, jour: str | None = None) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        day = datetime.strptime(jour, "%d/%m/%Y").date() if jour is not None else None
+    except ValueError:
+        await interaction.edit_original_response(content="Saisis la date au format JJ/MM/AAAA.")
+        return
+
+    try:
+        page = await service.results(day)
+    except ResultsError as error:
+        await interaction.edit_original_response(content=str(error))
+    except OperationalError:
+        logger.exception("Lecture SQLite impossible pour les résultats.")
+        await interaction.edit_original_response(content=_DATABASE_ERROR)
+    else:
+        await _edit_page(interaction, service, page)
 
 
 def results_command(service: ResultsService) -> app_commands.Command:
@@ -167,37 +207,26 @@ def results_command(service: ResultsService) -> app_commands.Command:
     @app_commands.guild_only()
     @app_commands.describe(jour="Date au format JJ/MM/AAAA. Par défaut, aujourd’hui à Paris.")
     async def resultats(interaction: discord.Interaction, jour: str | None = None) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            day = datetime.strptime(jour, "%d/%m/%Y").date() if jour is not None else None
-        except ValueError:
-            await interaction.edit_original_response(content="Saisis la date au format JJ/MM/AAAA.")
-            return
-
-        try:
-            page = await service.results(day)
-        except ResultsError as error:
-            await interaction.edit_original_response(content=str(error))
-        except OperationalError:
-            logger.exception("Lecture SQLite impossible pour les résultats.")
-            await interaction.edit_original_response(content=_DATABASE_ERROR)
-        else:
-            await _edit_page(interaction, service, page)
+        await show_daily_results(interaction, service, jour=jour)
 
     return resultats
+
+
+async def show_history(interaction: discord.Interaction, service: ResultsService) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        page = await service.history(interaction.user.id)
+    except OperationalError:
+        logger.exception("Lecture SQLite impossible pour l’historique.")
+        await interaction.edit_original_response(content=_DATABASE_ERROR)
+    else:
+        await _edit_page(interaction, service, page)
 
 
 def history_command(service: ResultsService) -> app_commands.Command:
     @app_commands.command(name="historique", description="Retrouve tes anciennes parties du mot du jour.")
     @app_commands.guild_only()
     async def historique(interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            page = await service.history(interaction.user.id)
-        except OperationalError:
-            logger.exception("Lecture SQLite impossible pour l’historique.")
-            await interaction.edit_original_response(content=_DATABASE_ERROR)
-        else:
-            await _edit_page(interaction, service, page)
+        await show_history(interaction, service)
 
     return historique

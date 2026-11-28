@@ -74,6 +74,14 @@ class DuelPanel:
 
 
 @dataclass(frozen=True, slots=True)
+class DuelEntry:
+    number: int
+    channel_id: int
+    message_id: int | None
+    status: DuelStatus
+
+
+@dataclass(frozen=True, slots=True)
 class DuelGrid:
     number: int
     guild_id: int
@@ -142,6 +150,20 @@ class DuelService:
             now = self._now()
             row = await self._duel(connection, guild, number, now)
             return await self._panel(connection, row, now)
+
+    async def available_in(self, guild: int, channel: int, user: int) -> tuple[DuelEntry, ...]:
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                """SELECT duel.id, duel.channel_id, duel.message_id, duel.status
+                FROM duels AS duel
+                LEFT JOIN duel_players AS player ON player.duel_id = duel.id AND player.user_id = ?
+                WHERE duel.guild_id = ? AND duel.expires_at > ? AND duel.status IN ('waiting', 'running')
+                    AND (player.user_id IS NOT NULL OR (duel.status = 'waiting' AND duel.channel_id = ? AND duel.message_id IS NOT NULL))
+                ORDER BY duel.status = 'running' DESC, duel.id DESC""",
+                (str(user), str(guild), self._now().isoformat(), str(channel)),
+            )
+        return tuple(DuelEntry(row["id"], int(row["channel_id"]), int(row["message_id"]) if row["message_id"] else None,
+                               DuelStatus(row["status"])) for row in rows)
 
     async def attach_message(self, guild: int, number: int, owner: int, channel: int, message: int) -> None:
         async with self._database.transaction() as connection:
