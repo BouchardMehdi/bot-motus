@@ -47,7 +47,7 @@ def board_embed(board: DailyBoard) -> discord.Embed:
     used = len(board.attempts)
     rows = [f"{tiles_text(attempt.tiles)}  **{attempt.word}**" for attempt in board.attempts]
     rows.extend(["⬜" * board.rules.word_length] * (limit - used))
-    status = _STATUS[board.status]
+    status = f"Mot trouvé · {board.solution}" if board.solution else _STATUS[board.status]
     embed = discord.Embed(
         title=f"🧩 Motus #{board.number}",
         description=f"**{status}** · {used}/{limit} essais utilisés · {limit - used} restants",

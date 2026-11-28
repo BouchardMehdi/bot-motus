@@ -27,6 +27,7 @@ class DailyBoard:
     rules: GameRules
     status: GameStatus
     attempts: tuple[Attempt, ...]
+    solution: str | None = None
 
 
 class DailyService:
@@ -38,7 +39,7 @@ class DailyService:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.database = database
-        self._lexicon = lexicon
+        self._validator = lexicon.daily_validator()
         self._clock = clock
         self._solutions = {
             normalize_word(word, ignore_accents=DAILY_RULES.ignore_accents): word
@@ -71,8 +72,8 @@ class DailyService:
             if len(game.attempts) != attempts_seen:
                 raise DailyGameError("Ta grille a changé. Relance `/motus` pour la reprendre.")
 
-            validator = self._lexicon.validator(game.rules)
-            attempt = game.play(word, is_allowed=lambda key: key == puzzle["solution_key"] or validator(key))
+            # Une solution déjà réservée reste jouable après une mise à jour du lexique.
+            attempt = game.play(word, is_allowed=lambda key: key == puzzle["solution_key"] or self._validator(key))
             timestamp = now.isoformat()
             await connection.execute(
                 """INSERT INTO daily_attempts (day_id, user_id, ordinal, word, submitted_at)
@@ -148,4 +149,5 @@ class DailyService:
 
     @staticmethod
     def _board(puzzle: Row, day: date, game: Game) -> DailyBoard:
-        return DailyBoard(puzzle["id"], day, game.rules, game.status, game.attempts)
+        solution = puzzle["solution"].upper() if game.status is GameStatus.WON else None
+        return DailyBoard(puzzle["id"], day, game.rules, game.status, game.attempts, solution)

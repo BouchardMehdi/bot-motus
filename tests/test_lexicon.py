@@ -64,6 +64,16 @@ def test_guess_validation_is_separate_and_uses_game_normalization(generated_lexi
     assert Game("pêche", DAILY_RULES).play("mange", is_allowed=validator).word == "MANGE"
 
 
+def test_daily_validation_uses_eligible_analyses_and_loads_manual_exclusions(generated_lexicon):
+    lexicon, _ = generated_lexicon
+    allowed = lexicon.daily_validator()
+
+    for word in ("BELLE", "CHATS", "FERME", "JOUER", "PECHE", "ZLOTY"):
+        assert allowed(word)
+    for word in ("VISEE", "AYANT", "MANGE", "RADAR"):
+        assert not allowed(word)
+
+
 def test_configurable_solutions_apply_filters_per_analysis(generated_lexicon):
     lexicon, _ = generated_lexicon
     rules = GameRules(5, None)
