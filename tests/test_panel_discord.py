@@ -148,7 +148,7 @@ async def test_daily_announcement_catches_up_after_downtime_and_retries_a_failed
 async def test_training_menu_can_start_a_configured_unlimited_game():
     training = Mock(spec=TrainingService)
     training.resume.return_value = None
-    options = TrainingOptions(GameRules(6, None, False), Difficulty.COMMON, allow_feminines=False)
+    options = TrainingOptions(GameRules(6, None, False), Difficulty.COMMON, allow_feminines=False, allow_prefixes=True)
     training.open.return_value = TrainingBoard(1, options, GameStatus.IN_PROGRESS, 0, (), 0)
     interaction = interaction_for()
     await training_menu(interaction, training)
@@ -162,7 +162,7 @@ async def test_training_menu_can_start_a_configured_unlimited_game():
     modal.length = SimpleNamespace(value="6")
     modal.limit = SimpleNamespace(value="0")
     modal.difficulty = SimpleNamespace(values=["courants"])
-    modal.traits = SimpleNamespace(values=["plurals", "accents"])
+    modal.traits = SimpleNamespace(values=["plurals", "accents", "prefixes"])
 
     submit = interaction_for()
     await modal.on_submit(submit)

@@ -30,6 +30,28 @@ async def services(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("allow_prefixes", [False, True])
+async def test_duel_applies_prefix_option_to_draw_and_guesses(services, monkeypatch, allow_prefixes):
+    _, daily, _, clock = services
+    lexicon = Lexicon([noun("nippo"), noun("pomme")], prefixes=("nippo",))
+    duels = DuelService(daily, lexicon, clock=lambda: clock[0])
+    monkeypatch.setattr("motus.duel.choice", lambda words: "nippo" if "nippo" in words else words[0])
+    lobby = await duels.create(1, 10, 100)
+    await duels.configure(1, lobby.number, 100, DuelOptions(TrainingOptions(allow_prefixes=allow_prefixes)), revision=lobby.revision)
+    await duels.join(1, lobby.number, 200)
+    await duels.start(1, lobby.number, 100)
+
+    if allow_prefixes:
+        grid = await duels.play(1, lobby.number, 100, "NIPPO", seen=0)
+        assert grid.player.status is GameStatus.WON
+    else:
+        with pytest.raises(InvalidWordError):
+            await duels.play(1, lobby.number, 100, "NIPPO", seen=0)
+        grid = await duels.play(1, lobby.number, 100, "POMME", seen=0)
+        assert grid.player.status is GameStatus.WON
+
+
+@pytest.mark.asyncio
 async def test_lobby_permissions_capacity_and_concurrent_membership(services):
     duels, _, _, clock = services
     lobby = await duels.create(1, 10, 100)

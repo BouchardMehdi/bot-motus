@@ -76,6 +76,20 @@ def test_daily_validation_uses_eligible_analyses_and_loads_manual_exclusions(gen
         assert not allowed(word)
 
 
+def test_prefixes_are_opt_in_and_autonomous_homographs_stay_eligible():
+    lexicon = Lexicon([
+        Entry("nippo", 1, (Analysis("nippo", "ADV"),)),
+        Entry("infra", 1, (Analysis("infra", "PREF"), Analysis("infra", "ADV"))),
+    ], prefixes=("nippo",))
+
+    assert lexicon.daily_solutions() == ("infra",)
+    assert not lexicon.daily_validator()("NIPPO")
+    assert lexicon.daily_validator()("INFRA")
+    assert not lexicon.validator(DAILY_RULES)("NIPPO")
+    assert lexicon.validator(DAILY_RULES, allow_prefixes=True)("NIPPO")
+    assert lexicon.solutions(DAILY_RULES, SolutionFilters(allow_prefixes=True)) == ("infra", "nippo")
+
+
 def test_configurable_solutions_apply_filters_per_analysis(generated_lexicon):
     lexicon, _ = generated_lexicon
     rules = GameRules(5, None)

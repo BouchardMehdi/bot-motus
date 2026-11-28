@@ -33,6 +33,8 @@ def training_card(board: TrainingBoard, emojis: GridTiles | None = None) -> disc
     title = f"Entraînement #{board.number}"
     description = (f"**{_STATUS[board.status]}** · {progress}\n"
                    f"-# {rules.word_length} lettres · {_DIFFICULTY[board.options.difficulty]} · Accents {accents}")
+    if board.options.allow_prefixes:
+        description += " · Préfixes autorisés"
     if board.protected:
         return game_card(title, f"{description}\nGrille momentanément indisponible.")
 
@@ -206,12 +208,12 @@ class TrainingSetupModal(discord.ui.Modal):
             discord.SelectOption(label=label, value=difficulty.value, default=difficulty is Difficulty.ALL)
             for difficulty, label in _DIFFICULTY.items()
         ])
-        self.traits = _ModalSelect(min_values=0, max_values=5, required=False, options=[
+        self.traits = _ModalSelect(min_values=0, max_values=6, required=False, options=[
             discord.SelectOption(label=label, value=value, default=default)
             for label, value, default in (
                 ("Conjugaisons", "conjugated", False), ("Pluriels", "plurals", True),
                 ("Formes féminines", "feminines", True), ("Noms propres", "proper", False),
-                ("Accents stricts", "accents", False),
+                ("Préfixes", "prefixes", False), ("Accents stricts", "accents", False),
             )
         ])
         self.add_item(discord.ui.Label(text="Nombre de lettres (4 à 10)", component=self.length))
@@ -237,6 +239,7 @@ class TrainingSetupModal(discord.ui.Modal):
         options = TrainingOptions(
             GameRules(length, limit or None, "accents" not in traits), difficulty,
             "conjugated" in traits, "plurals" in traits, "feminines" in traits, "proper" in traits,
+            allow_prefixes="prefixes" in traits,
         )
         await _open_training(interaction, self.service, options)
 
@@ -250,6 +253,7 @@ def training_command(service: TrainingService) -> app_commands.Command:
         conjugaisons="Autorise les verbes conjugués parmi les solutions.", pluriels="Autorise les pluriels.",
         feminins="Autorise les formes féminines.", noms_propres="Autorise les noms propres identifiés dans le lexique.",
         accents_stricts="Distingue les lettres accentuées des lettres sans accent.",
+        prefixes="Autorise les préfixes comme solutions et propositions.",
     )
     @app_commands.choices(difficulte=[app_commands.Choice(name=label, value=value.value) for value, label in _DIFFICULTY.items()])
     async def entrainement(
@@ -258,19 +262,20 @@ def training_command(service: TrainingService) -> app_commands.Command:
         essais: app_commands.Range[int, 1, MAX_ATTEMPTS] | None = None,
         illimite: bool | None = None, difficulte: str | None = None,
         conjugaisons: bool | None = None, pluriels: bool | None = None, feminins: bool | None = None,
-        noms_propres: bool | None = None, accents_stricts: bool | None = None,
+        noms_propres: bool | None = None, accents_stricts: bool | None = None, prefixes: bool | None = None,
     ) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         if illimite and essais is not None:
             await interaction.edit_original_response(content="Choisis un nombre d’essais ou l’option illimitée.")
             return
         options = None
-        values = (lettres, essais, illimite, difficulte, conjugaisons, pluriels, feminins, noms_propres, accents_stricts)
+        values = (lettres, essais, illimite, difficulte, conjugaisons, pluriels, feminins, noms_propres, accents_stricts, prefixes)
         if any(value is not None for value in values):
             rules = GameRules(lettres or 5, None if illimite else (essais or 7), not accents_stricts)
             options = TrainingOptions(
                 rules, Difficulty(difficulte or Difficulty.ALL), bool(conjugaisons), pluriels is not False,
                 feminins is not False, bool(noms_propres),
+                allow_prefixes=bool(prefixes),
             )
         await _open_training(interaction, service, options)
 

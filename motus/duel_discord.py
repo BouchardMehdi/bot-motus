@@ -80,6 +80,7 @@ def options_text(options: DuelOptions) -> str:
     traits = [label for enabled, label in (
         (words.allow_conjugated, "conjugaisons"), (words.allow_plurals, "pluriels"),
         (words.allow_feminines, "féminins"), (words.allow_proper_nouns, "noms propres"),
+        (words.allow_prefixes, "préfixes"),
     ) if enabled]
     difficulty = {Difficulty.ALL: "tous niveaux", Difficulty.COMMON: "courants", Difficulty.INTERMEDIATE: "intermédiaires"}
     accents = "ignorés" if rules.ignore_accents else "stricts"
@@ -348,6 +349,7 @@ def _config_values(options: DuelOptions) -> dict[str, str | int]:
         "places": options.capacity, "difficulte": words.difficulty.value,
         "conjugaisons": "oui" if words.allow_conjugated else "non", "pluriels": "oui" if words.allow_plurals else "non",
         "feminins": "oui" if words.allow_feminines else "non", "noms_propres": "oui" if words.allow_proper_nouns else "non",
+        "prefixes": "oui" if words.allow_prefixes else "non",
         "accents_stricts": "non" if rules.ignore_accents else "oui",
     }
 
@@ -360,15 +362,17 @@ def parse_options(text: str) -> DuelOptions:
             if key in values:
                 raise ValueError
             values[key] = value.lower()
+        values.setdefault("prefixes", "non")
         if values.keys() != _config_values(DuelOptions()).keys():
             raise ValueError
-        for key in ("conjugaisons", "pluriels", "feminins", "noms_propres", "accents_stricts"):
+        for key in ("conjugaisons", "pluriels", "feminins", "noms_propres", "accents_stricts", "prefixes"):
             if values[key] not in {"oui", "non"}:
                 raise ValueError
         rules = GameRules(int(values["lettres"]), int(values["essais"]) or None, values["accents_stricts"] == "non")
         words = TrainingOptions(
             rules, Difficulty(values["difficulte"]), values["conjugaisons"] == "oui", values["pluriels"] == "oui",
             values["feminins"] == "oui", values["noms_propres"] == "oui",
+            allow_prefixes=values["prefixes"] == "oui",
         )
         return DuelOptions(words, int(values["minutes"]), int(values["places"]))
     except (DuelError, TrainingError):

@@ -325,8 +325,9 @@ class DuelService:
             _require_playable(row, player, seen)
             if await self._protected(connection, row, now):
                 raise DuelError("La grille est momentanément indisponible.")
-            rules = _options(row).words.rules
-            validator = self._lexicon.validator(rules)
+            words = _options(row).words
+            rules = words.rules
+            validator = self._lexicon.validator(rules, allow_prefixes=words.allow_prefixes)
             key = rules.key(row["solution"])
             attempt = Game(row["solution"], rules).evaluate(word, is_allowed=lambda value: value == key or validator(value))
             count = seen + 1

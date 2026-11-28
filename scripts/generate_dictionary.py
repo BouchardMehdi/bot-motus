@@ -19,7 +19,7 @@ from urllib.request import urlopen
 from zipfile import ZipFile
 
 from motus.game import normalize_word
-from motus.lexicon import DAILY_EXCLUSIONS_PATH, DEFAULT_LEXICON_PATH, LEXICON_FORMAT, Analysis, Entry, Lexicon, read_exclusions
+from motus.lexicon import DAILY_EXCLUSIONS_PATH, DEFAULT_LEXICON_PATH, LEXICON_FORMAT, PREFIXES_PATH, Analysis, Entry, Lexicon, read_exclusions
 
 SOURCE_URL = "https://www.lexique.org/databases/Lexique/Lexique415.zip"
 SOURCE_SHA256 = "4919964adc4e45ef17c93bdc816152bc8f0857e4c29654299b517e366fd93166"
@@ -123,7 +123,8 @@ def generate(archive: BinaryIO, output: Path, words_dir: Path) -> tuple[int, int
 
     exclusions = read_exclusions(words_dir / "exclusions.txt", expand_ligatures=False)
     daily_exclusions = read_exclusions(words_dir / DAILY_EXCLUSIONS_PATH.name)
-    lexicon = Lexicon(entries, exclusions=exclusions, daily_exclusions=daily_exclusions)
+    prefixes = read_exclusions(words_dir / PREFIXES_PATH.name, ignore_accents=False)
+    lexicon = Lexicon(entries, exclusions=exclusions, daily_exclusions=daily_exclusions, prefixes=prefixes)
     daily_solutions = lexicon.daily_solutions()
     if not daily_solutions:
         raise ValueError("Le dictionnaire généré ne contient aucune solution quotidienne.")

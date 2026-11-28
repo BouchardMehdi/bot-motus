@@ -42,6 +42,7 @@ class TrainingOptions:
     allow_plurals: bool = True
     allow_feminines: bool = True
     allow_proper_nouns: bool = False
+    allow_prefixes: bool = False
 
     def __post_init__(self) -> None:
         if not MIN_LETTERS <= self.rules.word_length <= MAX_LETTERS:
@@ -55,6 +56,7 @@ class TrainingOptions:
             allow_conjugated=self.allow_conjugated, allow_plurals=self.allow_plurals,
             allow_feminines=self.allow_feminines, allow_proper_nouns=self.allow_proper_nouns,
             min_frequency=minimum, max_frequency=maximum,
+            allow_prefixes=self.allow_prefixes,
         )
 
 
@@ -138,8 +140,9 @@ class TrainingService:
             if await self._protected(connection, row, now):
                 raise TrainingError("Cette grille est momentanément indisponible. Relance `/entrainement` pour reprendre ou abandonner.")
 
-            rules = _options(row).rules
-            validator = self._lexicon.validator(rules)
+            options = _options(row)
+            rules = options.rules
+            validator = self._lexicon.validator(rules, allow_prefixes=options.allow_prefixes)
             solution = rules.key(row["solution"])
             game = Game(row["solution"], rules)
             attempt = game.evaluate(word, is_allowed=lambda key: key == solution or validator(key))
@@ -207,11 +210,12 @@ class TrainingService:
         row = (await connection.execute_fetchall(
             """INSERT INTO training_games (user_id, solution, solution_key, status, word_length, max_attempts,
                 ignore_accents, difficulty, allow_conjugated, allow_plurals, allow_feminines, allow_proper_nouns, started_at,
-                expand_ligatures)
-            VALUES (?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                expand_ligatures, allow_prefixes)
+            VALUES (?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
             (str(user_id), solution, key, rules.word_length, rules.max_attempts, rules.ignore_accents,
              options.difficulty.value, options.allow_conjugated, options.allow_plurals,
-             options.allow_feminines, options.allow_proper_nouns, now.isoformat(), rules.expand_ligatures),
+             options.allow_feminines, options.allow_proper_nouns, now.isoformat(), rules.expand_ligatures,
+             options.allow_prefixes),
         ))[0]
         return TrainingBoard(row["id"], options, GameStatus.IN_PROGRESS, 0, (), 0)
 
@@ -272,4 +276,5 @@ def _options(row: Row) -> TrainingOptions:
         rules=rules, difficulty=Difficulty(row["difficulty"]), allow_conjugated=bool(row["allow_conjugated"]),
         allow_plurals=bool(row["allow_plurals"]), allow_feminines=bool(row["allow_feminines"]),
         allow_proper_nouns=bool(row["allow_proper_nouns"]),
+        allow_prefixes=bool(row["allow_prefixes"]),
     )

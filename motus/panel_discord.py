@@ -24,7 +24,7 @@ _BUTTONS = {"daily": "Mot du jour", "training": "Entraînement", "duel": "Duel",
 _RULES = (
     "**Mot du jour** · Trouve un mot de 5 lettres en 7 essais. Les accents sont facultatifs et toutes les difficultés sont possibles. "
     "Les pluriels et les féminins sont acceptés. Les verbes à l’infinitif sont admis ainsi que les mots qui ont un autre usage autorisé. "
-    "Les noms propres, les sigles et les abréviations sont exclus. "
+    "Les noms propres, les sigles, les abréviations et les préfixes isolés sont exclus. "
     "Œ compte comme OE et Æ comme AE. Un mot invalide ne consomme aucun essai. Le mot change à minuit, heure de Paris.\n"
     "🟩 Bien placée · 🟨 Présente ailleurs · ⬛ Absente ou en trop\n\n"
     "**Entraînement** · Joue en solo avec tes propres réglages.\n"

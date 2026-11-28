@@ -34,6 +34,7 @@ def interaction_for(user):
 async def test_configuration_and_persistent_public_controls():
     text = "\n".join(f"{key}={value}" for key, value in _config_values(DuelOptions()).items())
     assert parse_options(text) == DuelOptions()
+    assert parse_options(text.replace("prefixes=non", "prefixes=oui")).words.allow_prefixes
     assert parse_options(text.replace("essais=7", "essais=0")).words.rules.max_attempts is None
     view = panel_view(panel())
     assert view.is_persistent()

@@ -1,0 +1,9 @@
+# Éléments de composition sans usage autonome retenu par Motus.
+# Liste de corrections du lexique, pas une liste de débuts de mots à interdire.
+austro
+canado
+germano
+hispano
+indo
+nippo
+sino

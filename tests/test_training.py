@@ -32,6 +32,20 @@ async def services(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_training_can_enable_prefixes_and_preserves_the_setting(services):
+    daily, _, _, clock = services
+    training = TrainingService(daily, Lexicon([noun("nippo", 1)], prefixes=("nippo",)), clock=lambda: clock[0])
+    with pytest.raises(TrainingError, match="Aucun mot"):
+        await training.open(123)
+
+    options = TrainingOptions(allow_prefixes=True)
+    board = await training.open(123, options)
+    assert (await training.resume(123)).options == options
+    assert (await training.play(123, board.number, "NIPPO", attempts_seen=0)).status is GameStatus.WON
+    assert (await training.replay(123, board.number)).options == options
+
+
+@pytest.mark.asyncio
 async def test_unlimited_training_paginates_resumes_and_keeps_daily_scores_separate(services):
     daily, training, lexicon, clock = services
     profile = ProfileService(daily.database, clock=lambda: clock[0])
