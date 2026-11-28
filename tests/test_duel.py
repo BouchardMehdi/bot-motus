@@ -304,14 +304,26 @@ async def test_migration_removes_legacy_dm_delivery_and_preserves_active_grids(t
         await database.initialize()
         lobby = await duels.create(1, 10, 100)
         await duels.join(1, lobby.number, 200)
-        await duels.start(1, lobby.number, 100)
-        await duels.play(1, lobby.number, 200, "TABLE", seen=0)
         async with database.transaction() as connection:
-            await connection.execute("UPDATE duel_players SET grid_delivery = 'pending' WHERE user_id = '200'")
+            await connection.execute(
+                """UPDATE duels SET status = 'running', solution = 'pomme', solution_key = 'POMME',
+                    started_at = ?, options = json_remove(options, '$.words.rules.expand_ligatures') WHERE id = ?""",
+                (now.isoformat(), lobby.number),
+            )
+            await connection.execute(
+                "UPDATE duel_players SET grid_delivery = 'pending', attempt_count = 1 WHERE duel_id = ? AND user_id = '200'",
+                (lobby.number,),
+            )
+            await connection.execute(
+                """INSERT INTO duel_attempts (duel_id, user_id, ordinal, word, tiles, submitted_at)
+                VALUES (?, '200', 1, 'TABLE', 'absent,absent,absent,absent,correct', ?)""",
+                (lobby.number, now.isoformat()),
+            )
 
     await database.initialize()
     grid = await duels.grid(1, lobby.number, 200)
     assert grid.attempts[0].word == "TABLE"
+    assert not grid.words.rules.expand_ligatures
     async with database.connect() as connection:
         columns = await connection.execute_fetchall("PRAGMA table_info(duel_players)")
     assert all(row["name"] != "grid_delivery" for row in columns)

@@ -8,7 +8,7 @@ from .game import Attempt, GameRules, Tile, best_letter_tiles
 from .grid_tiles import STATES, GridTiles
 
 _TILES = {Tile.CORRECT: "🟩", Tile.PRESENT: "🟨", Tile.ABSENT: "◾"}
-_KEY_ROWS = ("AZERTYUIOP", "QSDFGHJKLM", "WXCVBNŒÆ")
+_KEY_ROWS = ("AZERTYUIOP", "QSDFGHJKLM", "WXCVBN")
 _MOBILE_COLUMNS = 5
 _LEGEND = "-# 🟩 Bien placée · 🟨 Ailleurs · ◾ Absente"
 
@@ -112,7 +112,7 @@ def keyboard_text(
 ) -> str:
     if best is None:
         best = best_letter_tiles(attempts, ignore_accents=rules.ignore_accents)
-    extras = "".join(sorted(best.keys() - set("".join(_KEY_ROWS))))
+    extras = "".join(sorted(best.keys() - set("".join(_KEY_ROWS) + "ŒÆ")))
     rows = (*_KEY_ROWS, *(extras[index:index + 10] for index in range(0, len(extras), 10)))
     if emojis is not None:
         emoji_rows = [

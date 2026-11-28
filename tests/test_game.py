@@ -29,7 +29,25 @@ def test_repeated_letters_use_correct_positions_first():
 )
 def test_normalization_handles_unicode_and_case(ignore_accents, expected_key):
     assert normalize_word(" e\u0301caille ", ignore_accents=ignore_accents) == expected_key
-    assert normalize_word("cœur", ignore_accents=ignore_accents) == "CŒUR"
+    assert normalize_word("cœur", ignore_accents=ignore_accents) == "COEUR"
+    assert normalize_word("tænia", ignore_accents=ignore_accents) == "TAENIA"
+
+
+@pytest.mark.parametrize("spelling", ["cœur", "coeur"])
+def test_ligature_uses_two_cells_in_new_games(spelling):
+    game = Game("cœur", DAILY_RULES)
+    attempt = game.play(spelling, is_allowed={"COEUR"}.__contains__)
+
+    assert attempt.word == "COEUR"
+    assert attempt.tiles == (Tile.CORRECT,) * 5
+    with pytest.raises(InvalidWordError):
+        Game("cœur", GameRules(4, 7))
+
+
+def test_restore_keeps_the_four_cells_of_a_legacy_game():
+    rules = GameRules(4, 7, expand_ligatures=False)
+    game = Game.restore("cœur", rules, ["CŒUR"], status=GameStatus.WON)
+    assert game.attempts[0].tiles == (Tile.CORRECT,) * 4
 
 
 def test_daily_ignores_accents_and_accepts_win_on_last_attempt():

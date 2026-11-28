@@ -149,7 +149,7 @@ async def test_private_grid_uses_large_tile_rows_and_shows_azerty_keyboard_below
     board = make_board(["MEMES"])
     word_tiles = [tile_name(STATES[tile], letter) for tile, letter in zip(board.attempts[0].tiles, "MEMES", strict=True)]
     best = best_letter_tiles(board.attempts, ignore_accents=True)
-    keyboard_rows = ("AZERTYUIOP", "QSDFGHJKLM", "WXCVBNŒÆ")
+    keyboard_rows = ("AZERTYUIOP", "QSDFGHJKLM", "WXCVBN")
     keyboard_tiles = [[tile_name(STATES[best[letter]] if letter in best else "key", letter) for letter in row]
                       for row in keyboard_rows]
     names = [*word_tiles, tile_name("open"), *(name for row in keyboard_tiles for name in row)]

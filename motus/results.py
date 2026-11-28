@@ -132,11 +132,12 @@ class ResultsService:
         row = rows[0]
         words = tuple(attempt["attempt_word"] for attempt in rows if attempt["attempt_word"] is not None)
         result = _result(row, len(words))
-        rules = GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]))
+        rules = GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]), bool(row["expand_ligatures"]))
         game = Game.restore(row["solution"], rules, words, status=result.status)
         tiles = tuple(attempt.tiles for attempt in game.attempts)
         solution = row["solution"].upper() if reveal_words else None
-        return ResultGrid(result, tiles, words if reveal_words else None, rules.word_length, solution)
+        display_words = tuple(attempt.word for attempt in game.attempts) if reveal_words else None
+        return ResultGrid(result, tiles, display_words, rules.word_length, solution)
 
 
 def _result(row: Row, attempts: int) -> Result:

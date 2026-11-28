@@ -8,6 +8,7 @@ from motus.daily import DailyGameError, DailyService
 from motus.database import Database
 from motus.game import DAILY_RULES, GameFinishedError, GameStatus, InvalidWordError
 from motus.lexicon import Analysis, Entry, Lexicon
+from motus.results import ResultsService
 
 
 def lexicon_with(*solutions: str) -> Lexicon:
@@ -51,6 +52,30 @@ async def test_same_puzzle_for_every_player_and_after_restart(daily):
     async with restarted.transaction() as connection:
         games = await connection.execute_fetchall("SELECT user_id, started_at, finished_at FROM daily_games ORDER BY user_id")
         assert [tuple(row) for row in games] == [("123", started_at, clock[0].isoformat()), ("456", started_at, None)]
+
+
+@pytest.mark.asyncio
+async def test_legacy_daily_board_recovers_then_new_day_expands_ligatures(daily):
+    service, clock = daily
+    service = DailyService(service.database, lexicon_with("cœur"), clock=lambda: clock[0])
+    async with service.database.transaction() as connection:
+        await connection.execute(
+            """INSERT INTO daily_words (day, solution, solution_key, cycle, word_length, max_attempts, ignore_accents, expires_at)
+            VALUES ('2026-11-26', 'cœurs', 'CŒURS', 1, 5, 7, 1, '2026-11-26T23:00:00+00:00')""",
+        )
+
+    legacy = await service.open(123)
+    assert not legacy.rules.expand_ligatures
+    won = await service.play(123, "CŒURS", day=legacy.day, attempts_seen=0)
+    assert won.status is GameStatus.WON and won.attempts[0].word == "CŒURS"
+
+    clock[0] += timedelta(days=1)
+    results = ResultsService(service.database, clock=lambda: clock[0])
+    assert (await results.history_grid(123, legacy.day)).words == ("CŒURS",)
+    current = await service.open(123)
+    assert current.rules == DAILY_RULES
+    won = await service.play(123, "CŒUR", day=current.day, attempts_seen=0)
+    assert won.status is GameStatus.WON and won.attempts[0].word == "COEUR"
 
 
 @pytest.mark.asyncio
