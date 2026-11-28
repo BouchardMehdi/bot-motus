@@ -15,37 +15,46 @@ from .training import TrainingCounts, TrainingService
 logger = logging.getLogger(__name__)
 
 
+def _profile_card(player: discord.Member | discord.User, mode: str) -> discord.Embed:
+    embed = discord.Embed(title=f"Profil Motus · {mode}", color=discord.Color.green())
+    embed.set_author(name=player.display_name, icon_url=str(player.display_avatar.url))
+    return embed
+
+
 def profile_embed(player: discord.Member | discord.User, stats: ProfileStats) -> discord.Embed:
     win_rate = stats.win_rate
     average = stats.average_attempts
     win_rate_text = f"{100 * win_rate:.2f}".replace(".", ",") + " %" if win_rate is not None else "—"
     average_text = f"{average:.2f}".replace(".", ",") if average is not None else "—"
-    embed = discord.Embed(title="📊 Profil Motus", color=discord.Color.green())
-    embed.set_author(name=player.display_name, icon_url=str(player.display_avatar.url))
+    embed = _profile_card(player, "Mot du jour")
     if not stats.games_played:
         embed.description = "Aucune partie quotidienne terminée."
     embed.add_field(
-        name="Mot du jour",
+        name="En bref",
         value=(
-            f"Parties terminées · **{stats.games_played}**\n"
-            f"Victoires · **{stats.wins}**\n"
-            f"Défaites · **{stats.losses}**\n"
+            f"Série actuelle · **{stats.current_streak}**\n"
             f"Taux de réussite · **{win_rate_text}**\n"
-            f"Essais moyens par victoire · **{average_text}**\n"
-            f"Points · **{stats.points}**"
+            f"Parties terminées · **{stats.games_played}**"
         ),
-        inline=True,
+        inline=False,
     )
     embed.add_field(
-        name="Séries de victoires",
-        value=f"Actuelle · **{stats.current_streak}**\nRecord · **{stats.best_streak}**",
-        inline=True,
+        name="Bilan",
+        value=(
+            f"**{stats.wins}** victoires · **{stats.losses}** défaites\n"
+            f"Record de série · **{stats.best_streak}** · Points · **{stats.points}**\n"
+            f"Essais moyens par victoire · **{average_text}**"
+        ),
+        inline=False,
     )
-    distribution = "\n".join(
-        f"{number} {'essai' if number == 1 else 'essais'} · **{count}**"
-        for number, count in enumerate(stats.wins_by_attempt, start=1)
-    )
-    embed.add_field(name="Victoires par nombre d’essais", value=distribution, inline=False)
+    if stats.wins:
+        maximum = max(stats.wins_by_attempt)
+        rows = []
+        for number, count in enumerate(stats.wins_by_attempt, start=1):
+            width = max(1, round(10 * count / maximum)) if count else 0
+            rows.append(f"{number}  {'█' * width:<10}  {count}")
+        distribution = "\n".join(rows)
+        embed.add_field(name="Victoires par nombre d’essais", value=f"```\n{distribution}\n```", inline=False)
     return embed
 
 
@@ -84,39 +93,68 @@ async def show_profile(
 ) -> None:
     await interaction.response.defer(ephemeral=True, thinking=True)
     player = player if player is not None else interaction.user
-    try:
-        stats = await service.get(player.id)
-        training_stats = await training.stats(player.id)
-        duel_stats = await duels.stats(player.id)
-    except OperationalError:
-        logger.exception("Lecture SQLite impossible pour le profil.")
-        await interaction.edit_original_response(content="Le profil est momentanément indisponible. Réessaie dans un instant.")
-    else:
-        embed = profile_embed(player, stats)
-        embed.add_field(name="Entraînement", value=_training_summary(training_stats.all_games), inline=False)
-        embed.add_field(name="Dont entraînements à essais illimités", value=_training_summary(training_stats.unlimited), inline=False)
-        _add_duel_fields(embed, duel_stats)
-        if selector:
-            view = ProfileView(interaction.user.id, service, training, duels)
-            await interaction.edit_original_response(embed=embed, view=view)
-        else:
-            await interaction.edit_original_response(embed=embed)
+    view = ProfileView(interaction.user.id, player, service, training, duels, selector=selector)
+    await view.show(interaction, "daily")
 
 
 class ProfileView(discord.ui.View):
-    def __init__(self, owner: int, service: ProfileService, training: TrainingService, duels: DuelService) -> None:
+    def __init__(
+        self, owner: int, player: discord.Member | discord.User, service: ProfileService,
+        training: TrainingService, duels: DuelService, *, selector: bool,
+    ) -> None:
         super().__init__(timeout=900)
         self.owner = owner
-        menu = discord.ui.UserSelect(placeholder="Consulter le profil d’un autre joueur")
-
-        async def select(interaction: discord.Interaction) -> None:
-            await show_profile(interaction, service, training, duels, player=menu.values[0], selector=True)
-
-        menu.callback = select
-        self.add_item(menu)
+        self.player = player
+        self.service = service
+        self.training_service = training
+        self.duel_service = duels
+        if not selector:
+            self.remove_item(self.select_player)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner)
+
+    @discord.ui.button(label="Mot du jour", row=0)
+    async def daily(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.defer()
+        await self.show(interaction, "daily")
+
+    @discord.ui.button(label="Entraînement", row=0)
+    async def training(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.defer()
+        await self.show(interaction, "training")
+
+    @discord.ui.button(label="Duels", row=0)
+    async def duels(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.defer()
+        await self.show(interaction, "duels")
+
+    @discord.ui.select(cls=discord.ui.UserSelect, placeholder="Consulter le profil d’un autre joueur", row=1)
+    async def select_player(self, interaction: discord.Interaction, menu: discord.ui.UserSelect) -> None:
+        await show_profile(
+            interaction, self.service, self.training_service, self.duel_service, player=menu.values[0], selector=True,
+        )
+
+    async def show(self, interaction: discord.Interaction, mode: str) -> None:
+        try:
+            if mode == "daily":
+                embed = profile_embed(self.player, await self.service.get(self.player.id))
+            elif mode == "training":
+                stats = await self.training_service.stats(self.player.id)
+                embed = _profile_card(self.player, "Entraînement")
+                embed.add_field(name="Toutes les parties", value=_training_summary(stats.all_games), inline=False)
+                embed.add_field(name="Dont essais illimités", value=_training_summary(stats.unlimited), inline=False)
+            else:
+                embed = _profile_card(self.player, "Duels")
+                _add_duel_fields(embed, await self.duel_service.stats(self.player.id))
+        except OperationalError:
+            logger.exception("Lecture SQLite impossible pour le profil.")
+            await interaction.edit_original_response(content="Le profil est momentanément indisponible. Réessaie dans un instant.")
+        else:
+            for name, button in (("daily", self.daily), ("training", self.training), ("duels", self.duels)):
+                button.disabled = name == mode
+                button.style = discord.ButtonStyle.primary if name == mode else discord.ButtonStyle.secondary
+            await interaction.edit_original_response(content=None, embed=embed, view=self)
 
 
 def profile_command(service: ProfileService, training: TrainingService, duels: DuelService) -> app_commands.Command:

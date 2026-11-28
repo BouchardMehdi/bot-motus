@@ -10,6 +10,7 @@ from .daily import DailyService
 from .daily_discord import daily_command
 from .duel import DuelService
 from .duel_discord import DuelButton, DuelDiscord, duel_commands
+from .grid_tiles import GridTiles
 from .panel_discord import MotusPanelButton, PanelDiscord, help_command, rules_command
 from .profile import ProfileService
 from .profile_discord import profile_command
@@ -27,6 +28,7 @@ class MotusBot(discord.Client):
     ) -> None:
         super().__init__(intents=discord.Intents.none())
         self.tree = app_commands.CommandTree(self)
+        self.grid_tiles = GridTiles()
         self.test_guild = discord.Object(id=test_guild_id) if test_guild_id else None
         self.duel_ui = DuelDiscord(self, duels)
         results = ResultsService(daily.database)
@@ -43,6 +45,11 @@ class MotusBot(discord.Client):
 
     async def setup_hook(self) -> None:
         self.add_dynamic_items(DuelButton, MotusPanelButton)
+        if self.application_id is not None:
+            try:
+                self.grid_tiles = GridTiles(await self.fetch_application_emojis())
+            except discord.HTTPException:
+                logger.warning("Impossible de charger les emojis des grilles. Le rendu texte est disponible.")
         if self.test_guild is not None:
             self.tree.copy_global_to(guild=self.test_guild)
 

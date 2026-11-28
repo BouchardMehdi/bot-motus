@@ -9,7 +9,9 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
-from .daily_discord import check_owner, tiles_text
+from .daily_discord import check_owner
+from .grid_discord import GameView, attempt_text, game_card, keyboard_text
+from .grid_tiles import GridTiles, tiles_for
 from .duel import DuelEntry, DuelError, DuelGrid, DuelOptions, DuelPanel, DuelService, DuelStatus
 from .game import GameRules, GameStatus, InvalidWordError
 from .training import PAGE_SIZE, Difficulty, TrainingError, TrainingOptions
@@ -201,7 +203,9 @@ class DuelDiscord:
             try:
                 finished = await self.service.grid(grid.guild_id, grid.number, interaction.user.id, page=grid.page)
             except DuelError:
-                await interaction.edit_original_response(content="Le duel est terminé.", embed=None, view=None)
+                view = GameView()
+                view.add_card(game_card("Le duel est terminé"))
+                await interaction.edit_original_response(content=None, embeds=[], attachments=[], view=view)
             else:
                 await self.edit_grid(interaction, finished)
         except discord.HTTPException as error:
@@ -319,7 +323,7 @@ class DuelDiscord:
 
     async def edit_grid(self, interaction: discord.Interaction, grid: DuelGrid, *, target: int | None = None) -> None:
         message = await interaction.edit_original_response(
-            content=None, embed=grid_embed(grid), view=DuelGridView(self, grid, interaction.user.id, target),
+            content=None, embeds=[], attachments=[], view=DuelGridView(self, grid, interaction.user.id, target, tiles_for(interaction)),
             allowed_mentions=discord.AllowedMentions.none(),
         )
         if grid.status is DuelStatus.RUNNING and target is None:
@@ -404,8 +408,13 @@ class DuelConfigModal(discord.ui.Modal):
             await interaction.edit_original_response(content="Réglages du duel enregistrés.")
 
 
-class DuelGridView(discord.ui.View):
-    def __init__(self, ui: DuelDiscord, grid: DuelGrid, owner: int, target: int | None) -> None:
+class DuelGridView(GameView):
+    actions = discord.ui.ActionRow()
+    navigation = discord.ui.ActionRow()
+
+    def __init__(
+        self, ui: DuelDiscord, grid: DuelGrid, owner: int, target: int | None, emojis: GridTiles | None = None,
+    ) -> None:
         super().__init__(timeout=1800)
         self.ui = ui
         self.service = ui.service
@@ -417,26 +426,31 @@ class DuelGridView(discord.ui.View):
         self.abandon.disabled = self.guess.disabled
         self.older.disabled = grid.page >= grid.last_page
         self.newer.disabled = grid.page == 0
+        if self.guess.disabled:
+            self.remove_item(self.actions)
+        if not grid.last_page:
+            self.remove_item(self.navigation)
+        self.add_card(grid_card(grid, active=not self.guess.disabled, emojis=emojis))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner)
 
-    @discord.ui.button(label="Proposer un mot", style=discord.ButtonStyle.primary)
+    @actions.button(label="Proposer un mot", style=discord.ButtonStyle.primary)
     async def guess(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self.guess.disabled or discord.utils.utcnow() >= self.grid.expires_at:
             await self._page(interaction, self.grid.page)
             return
         await interaction.response.send_modal(DuelGuessModal(self))
 
-    @discord.ui.button(label="Essais précédents")
+    @navigation.button(label="Essais précédents")
     async def older(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._page(interaction, self.grid.page + 1)
 
-    @discord.ui.button(label="Essais plus récents")
+    @navigation.button(label="Essais récents")
     async def newer(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._page(interaction, self.grid.page - 1)
 
-    @discord.ui.button(label="Abandonner", style=discord.ButtonStyle.danger)
+    @actions.button(label="Abandonner", style=discord.ButtonStyle.danger)
     async def abandon(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         async def abandon_and_refresh() -> DuelGrid:
             await self.service.abandon(self.grid.guild_id, self.grid.number, interaction.user.id)
@@ -481,7 +495,7 @@ class DuelGuessModal(discord.ui.Modal):
         ))
 
 
-def grid_embed(grid: DuelGrid) -> discord.Embed:
+def grid_card(grid: DuelGrid, *, active: bool, emojis: GridTiles | None = None) -> discord.ui.Container:
     rules = grid.words.rules
     count = grid.player.count
     progress = f"{count} essais · Illimités" if rules.max_attempts is None else f"{count}/{rules.max_attempts} essais"
@@ -490,13 +504,15 @@ def grid_embed(grid: DuelGrid) -> discord.Embed:
         text += f"\nFin {discord.utils.format_dt(grid.expires_at, 'R')}"
     elif grid.status is DuelStatus.FINISHED:
         text += "\nLe duel est terminé. Les résultats sont affichés dans le salon."
-    embed = discord.Embed(title=f"Grille du duel #{grid.number}", description=text)
+    row_count = len(grid.attempts) if grid.page else min(PAGE_SIZE, rules.max_attempts or PAGE_SIZE)
     first = count - grid.page * PAGE_SIZE - len(grid.attempts) + 1
-    rows = [f"{index}. {tiles_text(attempt.tiles)}  **{attempt.word}**" for index, attempt in enumerate(grid.attempts, first)]
-    embed.add_field(name="Grille", value="\n".join(rows) or "Aucun essai enregistré.", inline=False)
-    if grid.last_page:
-        embed.set_footer(text=f"Page {grid.page + 1}/{grid.last_page + 1}")
-    return embed
+    return game_card(
+        f"Grille du duel #{grid.number}", text,
+        grid=attempt_text(grid.attempts, rules, row_count=row_count, first=first, active=active, emojis=emojis),
+        keyboard=keyboard_text(grid.attempts, rules, grid.keyboard, emojis=emojis) if active else None,
+        won=grid.player.status is GameStatus.WON,
+        footer=f"Page {grid.page + 1}/{grid.last_page + 1} · Essais {first} à {first + len(grid.attempts) - 1}" if grid.last_page else "",
+    )
 
 
 class DuelResultsView(discord.ui.View):

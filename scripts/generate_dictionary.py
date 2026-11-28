@@ -81,7 +81,7 @@ def build_entries(rows: Iterable[tuple[str, float | None, Analysis]]) -> tuple[E
 def write_dictionary(output: Path, entries: tuple[Entry, ...], exclusions: set[str]) -> None:
     grouped = defaultdict(list)
     for entry in entries:
-        grouped[str(len(entry.word))].append({
+        grouped[str(len(normalize_word(entry.word, ignore_accents=False)))].append({
             "word": entry.word,
             "frequency": entry.frequency,
             "analyses": [astuple(analysis) for analysis in entry.analyses],
@@ -121,7 +121,7 @@ def generate(archive: BinaryIO, output: Path, words_dir: Path) -> tuple[int, int
     ):
         entries = build_entries(chain(read_lexique(lexical_data), read_inclusions(inclusions)))
 
-    exclusions = read_exclusions(words_dir / "exclusions.txt")
+    exclusions = read_exclusions(words_dir / "exclusions.txt", expand_ligatures=False)
     daily_exclusions = read_exclusions(words_dir / DAILY_EXCLUSIONS_PATH.name)
     lexicon = Lexicon(entries, exclusions=exclusions, daily_exclusions=daily_exclusions)
     daily_solutions = lexicon.daily_solutions()

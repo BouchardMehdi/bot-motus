@@ -1,7 +1,7 @@
 """Parties d’entraînement et statistiques propres au mode solo."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from secrets import choice
@@ -10,7 +10,7 @@ from sqlite3 import Row
 from aiosqlite import Connection
 
 from .daily import DailyService
-from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, normalize_word, status_after_attempt
+from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon, SolutionFilters
 
 PAGE_SIZE = 7
@@ -67,6 +67,7 @@ class TrainingBoard:
     attempts: tuple[Attempt, ...]
     page: int
     protected: bool = False
+    keyboard: dict[str, Tile] | None = None
 
     @property
     def last_page(self) -> int:
@@ -139,7 +140,7 @@ class TrainingService:
 
             rules = _options(row).rules
             validator = self._lexicon.validator(rules)
-            solution = normalize_word(row["solution"], ignore_accents=rules.ignore_accents)
+            solution = rules.key(row["solution"])
             game = Game(row["solution"], rules)
             attempt = game.evaluate(word, is_allowed=lambda key: key == solution or validator(key))
             count = attempts_seen + 1
@@ -171,7 +172,10 @@ class TrainingService:
             previous = await self._owned(connection, user_id, number)
             if previous["status"] == GameStatus.IN_PROGRESS or await self._active(connection, user_id) is not None:
                 raise TrainingError("Une partie est déjà en cours. Relance `/entrainement` pour la reprendre.")
-            return await self._create(connection, user_id, _options(previous), now, previous_key=previous["solution_key"])
+            options = _options(previous)
+            options = replace(options, rules=replace(options.rules, expand_ligatures=True))
+            previous_key = normalize_word(previous["solution_key"], ignore_accents=True)
+            return await self._create(connection, user_id, options, now, previous_key=previous_key)
 
     async def stats(self, user_id: int) -> TrainingStats:
         async with self._database.connect() as connection:
@@ -202,31 +206,43 @@ class TrainingService:
         solution, key = choice(alternatives or candidates)
         row = (await connection.execute_fetchall(
             """INSERT INTO training_games (user_id, solution, solution_key, status, word_length, max_attempts,
-                ignore_accents, difficulty, allow_conjugated, allow_plurals, allow_feminines, allow_proper_nouns, started_at)
-            VALUES (?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                ignore_accents, difficulty, allow_conjugated, allow_plurals, allow_feminines, allow_proper_nouns, started_at,
+                expand_ligatures)
+            VALUES (?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
             (str(user_id), solution, key, rules.word_length, rules.max_attempts, rules.ignore_accents,
              options.difficulty.value, options.allow_conjugated, options.allow_plurals,
-             options.allow_feminines, options.allow_proper_nouns, now.isoformat()),
+             options.allow_feminines, options.allow_proper_nouns, now.isoformat(), rules.expand_ligatures),
         ))[0]
         return TrainingBoard(row["id"], options, GameStatus.IN_PROGRESS, 0, (), 0)
 
     async def _protected(self, connection: Connection, row: Row, now: datetime) -> bool:
-        if row["word_length"] != DAILY_RULES.word_length:
+        key = normalize_word(row["solution_key"], ignore_accents=True)
+        if len(key) != DAILY_RULES.word_length:
             return False
-        return row["solution_key"] == await self._daily.current_solution_key(connection, now=now)
+        return key == await self._daily.current_solution_key(connection, now=now)
 
     async def _board(self, connection: Connection, row: Row, now: datetime, *, page: int = 0) -> TrainingBoard:
         count = row["attempt_count"]
         page = max(0, min(page, (count - 1) // PAGE_SIZE))
         protected = await self._protected(connection, row, now)
         attempts = ()
+        keyboard = None
+        options = _options(row)
         if not protected:
             history = await connection.execute_fetchall(
                 "SELECT word, tiles FROM training_attempts WHERE game_id = ? ORDER BY ordinal DESC LIMIT ? OFFSET ?",
                 (row["id"], PAGE_SIZE, page * PAGE_SIZE),
             )
             attempts = tuple(Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in reversed(history))
-        return TrainingBoard(row["id"], _options(row), GameStatus(row["status"]), count, attempts, page, protected)
+            if count > PAGE_SIZE:
+                played = await connection.execute_fetchall(
+                    "SELECT DISTINCT word, tiles FROM training_attempts WHERE game_id = ?", (row["id"],),
+                )
+                keyboard = best_letter_tiles(
+                    (Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in played),
+                    ignore_accents=options.rules.ignore_accents,
+                )
+        return TrainingBoard(row["id"], options, GameStatus(row["status"]), count, attempts, page, protected, keyboard)
 
     @staticmethod
     async def _active(connection: Connection, user_id: int) -> Row | None:
@@ -251,7 +267,7 @@ def _require_active(row: Row, attempts_seen: int) -> None:
 
 
 def _options(row: Row) -> TrainingOptions:
-    rules = GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]))
+    rules = GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]), bool(row["expand_ligatures"]))
     return TrainingOptions(
         rules=rules, difficulty=Difficulty(row["difficulty"]), allow_conjugated=bool(row["allow_conjugated"]),
         allow_plurals=bool(row["allow_plurals"]), allow_feminines=bool(row["allow_feminines"]),

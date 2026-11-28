@@ -34,12 +34,16 @@ class GameRules:
     word_length: int
     max_attempts: int | None
     ignore_accents: bool = True
+    expand_ligatures: bool = True
 
     def __post_init__(self) -> None:
         if self.word_length < 1:
             raise ValueError("La longueur du mot doit être positive.")
         if self.max_attempts is not None and self.max_attempts < 1:
             raise ValueError("Le nombre d’essais doit être positif ou illimité.")
+
+    def key(self, word: str) -> str:
+        return normalize_word(word, ignore_accents=self.ignore_accents, expand_ligatures=self.expand_ligatures)
 
 
 DAILY_RULES = GameRules(word_length=5, max_attempts=7)
@@ -51,9 +55,14 @@ class Attempt:
     tiles: tuple[Tile, ...]
 
 
-def normalize_word(word: str, *, ignore_accents: bool) -> str:
+_LIGATURES = str.maketrans({"œ": "oe", "Œ": "OE", "æ": "ae", "Æ": "AE"})
+
+
+def normalize_word(word: str, *, ignore_accents: bool, expand_ligatures: bool = True) -> str:
     """Produit la clé commune au lexique et au moteur de jeu."""
     word = word.strip().upper()
+    if expand_ligatures:
+        word = word.translate(_LIGATURES)
     if ignore_accents:
         word = "".join(
             letter
@@ -61,6 +70,18 @@ def normalize_word(word: str, *, ignore_accents: bool) -> str:
             if not unicodedata.category(letter).startswith("M")
         )
     return unicodedata.normalize("NFC", word)
+
+
+def best_letter_tiles(attempts: Iterable[Attempt], *, ignore_accents: bool) -> dict[str, Tile]:
+    priority = {None: 0, Tile.ABSENT: 1, Tile.PRESENT: 2, Tile.CORRECT: 3}
+    best: dict[str, Tile] = {}
+    for attempt in attempts:
+        # Les essais récents sont déjà dépliés. Les anciens gardent une case par ligature.
+        letters = normalize_word(attempt.word, ignore_accents=ignore_accents, expand_ligatures=False)
+        for letter, tile in zip(letters, attempt.tiles, strict=True):
+            if priority[tile] > priority[best.get(letter)]:
+                best[letter] = tile
+    return best
 
 
 def _evaluate(solution: str, guess: str) -> tuple[Tile, ...]:
@@ -161,8 +182,10 @@ class Game:
 
     def _parse_word(self, word: str) -> tuple[str, str]:
         original = unicodedata.normalize("NFC", word.strip())
-        display_word = normalize_word(original, ignore_accents=False)
-        key = normalize_word(display_word, ignore_accents=self.rules.ignore_accents)
+        if self.rules.expand_ligatures:
+            original = original.translate(_LIGATURES)
+        display_word = normalize_word(original, ignore_accents=False, expand_ligatures=False)
+        key = self.rules.key(display_word)
         length = self.rules.word_length
         if len(original) != length or len(key) != length or not original.isalpha():
             raise InvalidWordError(f"Le mot doit contenir exactement {length} lettres.")

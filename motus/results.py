@@ -7,9 +7,10 @@ from sqlite3 import Row
 
 from .daily import PARIS
 from .database import Database
-from .game import Game, GameRules, GameStatus, Tile
+from .game import DAILY_RULES, Game, GameRules, GameStatus, Tile
 
 _PAGE_SIZE = 8
+_HISTORY_PAGE_SIZE = 5
 
 
 class ResultsError(ValueError):
@@ -40,6 +41,8 @@ class ResultGrid:
     result: Result
     tiles: tuple[tuple[Tile, ...], ...]
     words: tuple[str, ...] | None
+    word_length: int = DAILY_RULES.word_length
+    solution: str | None = None
 
 
 class ResultsService:
@@ -66,7 +69,7 @@ class ResultsService:
                 LIMIT ? OFFSET ?""",
                 (day.isoformat(), _PAGE_SIZE + 1, page * _PAGE_SIZE),
             )
-        return self._page(day, page, rows)
+        return self._page(day, page, rows, _PAGE_SIZE)
 
     async def history(self, player_id: int, *, page: int = 0) -> ResultsPage:
         async with self._database.connect() as connection:
@@ -77,9 +80,9 @@ class ResultsService:
                 WHERE game.user_id = ? AND puzzle.day < ?
                 ORDER BY puzzle.day DESC
                 LIMIT ? OFFSET ?""",
-                (str(player_id), self._today().isoformat(), _PAGE_SIZE + 1, page * _PAGE_SIZE),
+                (str(player_id), self._today().isoformat(), _HISTORY_PAGE_SIZE + 1, page * _HISTORY_PAGE_SIZE),
             )
-        return self._page(None, page, rows)
+        return self._page(None, page, rows, _HISTORY_PAGE_SIZE)
 
     async def result_grid(self, viewer_id: int, player_id: int, day: date) -> ResultGrid:
         today = self._today()
@@ -120,19 +123,21 @@ class ResultsService:
         return self._grid(rows, reveal_words=True)
 
     @staticmethod
-    def _page(day: date | None, index: int, rows: list[Row]) -> ResultsPage:
-        entries = tuple(_result(row, row["attempts"]) for row in rows[:_PAGE_SIZE])
-        return ResultsPage(day, index, entries, len(rows) > _PAGE_SIZE)
+    def _page(day: date | None, index: int, rows: list[Row], size: int) -> ResultsPage:
+        entries = tuple(_result(row, row["attempts"]) for row in rows[:size])
+        return ResultsPage(day, index, entries, len(rows) > size)
 
     @staticmethod
     def _grid(rows: list[Row], *, reveal_words: bool) -> ResultGrid:
         row = rows[0]
         words = tuple(attempt["attempt_word"] for attempt in rows if attempt["attempt_word"] is not None)
         result = _result(row, len(words))
-        rules = GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]))
+        rules = GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]), bool(row["expand_ligatures"]))
         game = Game.restore(row["solution"], rules, words, status=result.status)
         tiles = tuple(attempt.tiles for attempt in game.attempts)
-        return ResultGrid(result, tiles, words if reveal_words else None)
+        solution = row["solution"].upper() if reveal_words else None
+        display_words = tuple(attempt.word for attempt in game.attempts) if reveal_words else None
+        return ResultGrid(result, tiles, display_words, rules.word_length, solution)
 
 
 def _result(row: Row, attempts: int) -> Result:

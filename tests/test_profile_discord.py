@@ -34,16 +34,28 @@ async def test_profile_command_reads_selected_player_and_replies_privately(other
     target = other_member if other_member is not None else caller
     interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     service.get.assert_awaited_once_with(target.id)
-    training.stats.assert_awaited_once_with(target.id)
-    duels.stats.assert_awaited_once_with(target.id)
-    embed = interaction.edit_original_response.await_args.kwargs["embed"]
+    training.stats.assert_not_awaited()
+    duels.stats.assert_not_awaited()
+    reply = interaction.edit_original_response.await_args.kwargs
+    embed = reply["embed"]
     assert embed.author.name == target.display_name
     assert "66,67 %" in embed.fields[0].value
-    assert "2,00" in embed.fields[0].value
-    assert "7 essais · **0**" in embed.fields[2].value
-    assert "Réussites · **2**" in embed.fields[3].value
-    assert "Parties terminées · **2**" in embed.fields[4].value
-    assert "Podiums · **2**" in embed.fields[5].value
+    assert "2,00" in embed.fields[1].value
+    assert "1  ██████████  1" in embed.fields[2].value
+
+    view = reply["view"]
+    assert view.daily.disabled
+    await view.training.callback(interaction)
+    training.stats.assert_awaited_once_with(target.id)
+    assert view.training.disabled and not view.daily.disabled
+    fields = interaction.edit_original_response.await_args.kwargs["embed"].fields
+    assert "Réussites · **2**" in fields[0].value
+    assert "Parties terminées · **2**" in fields[1].value
+
+    await view.duels.callback(interaction)
+    duels.stats.assert_awaited_once_with(target.id)
+    assert view.duels.disabled and not view.training.disabled
+    assert "Podiums · **2**" in interaction.edit_original_response.await_args.kwargs["embed"].fields[0].value
 
 
 def test_empty_profile_explains_missing_statistics():

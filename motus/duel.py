@@ -3,7 +3,7 @@
 import json
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from enum import StrEnum
 from secrets import choice
@@ -12,7 +12,7 @@ from sqlite3 import Row
 from aiosqlite import Connection
 
 from .daily import PARIS, DailyService
-from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, normalize_word, status_after_attempt
+from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon
 from .training import PAGE_SIZE, Difficulty, TrainingOptions
 
@@ -91,6 +91,7 @@ class DuelGrid:
     expires_at: datetime
     attempts: tuple[Attempt, ...]
     page: int
+    keyboard: dict[str, Tile] | None = None
 
     @property
     def last_page(self) -> int:
@@ -281,6 +282,8 @@ class DuelService:
             if len(await self._players(connection, number)) < 2:
                 raise DuelError("Il faut au moins deux joueurs pour lancer le duel.")
             options = _options(row)
+            words = replace(options.words, rules=replace(options.words.rules, expand_ligatures=True))
+            options = replace(options, words=words)
             solutions = await self._solutions(connection, options, now)
             if not solutions:
                 raise DuelError("Aucun mot disponible avec ces réglages. Élargis les critères de sélection.")
@@ -288,9 +291,9 @@ class DuelService:
             started = self._now()
             await connection.execute(
                 """UPDATE duels SET status = 'running', solution = ?, solution_key = ?, started_at = ?, expires_at = ?,
-                revision = revision + 1 WHERE id = ?""",
+                options = ?, revision = revision + 1 WHERE id = ?""",
                 (solution, normalize_word(solution, ignore_accents=True), started.isoformat(),
-                 (started + timedelta(minutes=options.minutes)).isoformat(), number),
+                 (started + timedelta(minutes=options.minutes)).isoformat(), json.dumps(asdict(options)), number),
             )
 
     async def cancel(self, guild: int, number: int, user: int) -> None:
@@ -324,7 +327,7 @@ class DuelService:
                 raise DuelError("La grille est momentanément indisponible.")
             rules = _options(row).words.rules
             validator = self._lexicon.validator(rules)
-            key = normalize_word(row["solution"], ignore_accents=rules.ignore_accents)
+            key = rules.key(row["solution"])
             attempt = Game(row["solution"], rules).evaluate(word, is_allowed=lambda value: value == key or validator(value))
             count = seen + 1
             status = status_after_attempt(rules, attempt, count)
@@ -377,8 +380,10 @@ class DuelService:
                      if normalize_word(word, ignore_accents=True) != daily_key)
 
     async def _protected(self, connection: Connection, row: Row, now: datetime) -> bool:
-        return (row["solution_key"] is not None and len(row["solution_key"]) == DAILY_RULES.word_length
-                and row["solution_key"] == await self._daily.current_solution_key(connection, now=now))
+        if row["solution_key"] is None:
+            return False
+        key = normalize_word(row["solution_key"], ignore_accents=True)
+        return len(key) == DAILY_RULES.word_length and key == await self._daily.current_solution_key(connection, now=now)
 
     async def _grid(self, connection: Connection, row: Row, player: DuelPlayer, now: datetime, *, page: int = 0) -> DuelGrid:
         if await self._protected(connection, row, now):
@@ -389,9 +394,20 @@ class DuelService:
             (row["id"], str(player.user_id), PAGE_SIZE, page * PAGE_SIZE),
         )
         history = tuple(Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in reversed(attempts))
+        words = _options(row).words
+        keyboard = None
+        if player.count > PAGE_SIZE:
+            played = await connection.execute_fetchall(
+                "SELECT DISTINCT word, tiles FROM duel_attempts WHERE duel_id = ? AND user_id = ?",
+                (row["id"], str(player.user_id)),
+            )
+            keyboard = best_letter_tiles(
+                (Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in played),
+                ignore_accents=words.rules.ignore_accents,
+            )
         return DuelGrid(
-            row["id"], int(row["guild_id"]), player, _options(row).words, DuelStatus(row["status"]),
-            datetime.fromisoformat(row["expires_at"]), history, page,
+            row["id"], int(row["guild_id"]), player, words, DuelStatus(row["status"]),
+            datetime.fromisoformat(row["expires_at"]), history, page, keyboard,
         )
 
     async def _panel(self, connection: Connection, row: Row, now: datetime) -> DuelPanel:
@@ -474,6 +490,7 @@ class DuelService:
 def _options(row: Row) -> DuelOptions:
     options = json.loads(row["options"])
     words = options["words"]
+    words["rules"].setdefault("expand_ligatures", False)
     words["rules"] = GameRules(**words["rules"])
     words["difficulty"] = Difficulty(words["difficulty"])
     return DuelOptions(TrainingOptions(**words), options["minutes"], options["capacity"])

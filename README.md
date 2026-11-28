@@ -57,17 +57,21 @@ Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la
 
 1. Lancer `/motus` dans un salon. La grille est visible uniquement par la personne qui joue.
 2. Cliquer sur **Proposer un mot** et saisir un mot de 5 lettres. Les accents sont ignorés pour la comparaison. Un mot inconnu ne consomme aucun essai. Chaque lettre bien placée apparaît en vert, une lettre présente ailleurs en jaune et une lettre absente ou en trop en gris.
-3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Après la partie, le bouton **Partager la grille** publie les couleurs dans le salon.
+3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Chaque lettre apparaît dans son carré coloré, directement dans le message Discord. Le clavier reste visible sous la grille pendant la partie et affiche le meilleur état de chaque lettre. **Partager la grille** publie les sept lignes dans le salon, avec les lignes inutilisées en sombre et les lettres masquées.
 
 Les solutions et les propositions acceptent les pluriels, les féminins et les verbes à l’infinitif. Les formes uniquement conjuguées, les noms propres, les sigles et les abréviations sont exclus. Un mot comme `PORTE` reste valable grâce à son usage comme nom commun. `ECOLE` et `ÉCOLE` sont équivalents à la saisie. La grille affiche la graphie de la solution après une victoire. Les solutions sont tirées parmi tous les niveaux de difficulté.
+
+Dans les nouvelles parties, `Œ` occupe deux cases (`O` et `E`) et `Æ` occupe deux cases (`A` et `E`), même en mode accents stricts. On peut saisir `CŒUR` ou `COEUR` pour jouer le même mot en cinq lettres. Une grille déjà créée conserve la longueur et le comptage d’origine.
 
 Pour départager deux victoires à nombre d’essais égal, le temps de résolution correspond à la durée entre la première ouverture de la grille et la bonne réponse. Ces deux instants sont déjà enregistrés dans `daily_games` (`started_at` et `finished_at`). Rouvrir une grille ne remet pas le compteur à zéro.
 
 Le changement de journée suit minuit à Paris. Au premier accès au quotidien ou à l’entraînement de la journée, Motus réserve le mot commun à tous les serveurs et expire les anciennes parties quotidiennes inachevées. Les anciens formulaires du quotidien sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
 
+Les cases sont des emojis de l’application Discord. Pour une nouvelle application, installer les dépendances avec `python -m pip install -r requirements-dev.txt`, puis lancer `python -m scripts.install_grid_emojis` une fois depuis la racine du dépôt avec le `.env` de cette application. Le script ajoute seulement les emojis manquants. Redémarrer le bot pour charger la liste. Le rendu texte reste disponible si un emoji manque. Les lettres des emojis utilisent Barlow Semi Condensed. [Police](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/barlowsemicondensed) · [Licence SIL Open Font License](motus/fonts/OFL.txt)
+
 ## Consulter un profil
 
-Lancer `/profil` pour voir ses statistiques ou renseigner l’option **joueur** pour consulter celles d’un autre membre. La réponse est visible uniquement par la personne qui lance la commande. Le profil rassemble les victoires, les défaites, le taux de réussite, la moyenne d’essais par victoire, les points, les séries et la répartition des victoires en 1 à 7 essais.
+Lancer `/profil` pour voir ses statistiques ou renseigner l’option **joueur** pour consulter celles d’un autre membre. La réponse est visible uniquement par la personne qui lance la commande. Les boutons **Mot du jour**, **Entraînement** et **Duels** ouvrent leurs statistiques respectives. Le profil quotidien met en avant la série actuelle, le taux de réussite et le nombre de parties terminées, puis montre les victoires en 1 à 7 essais dans un graphique.
 
 Les statistiques portent sur les parties quotidiennes terminées par une victoire ou une défaite. Une journée manquée interrompt la série à minuit, heure de Paris. Une défaite interrompt la série dès le dernier essai. Chaque partie est comptée une seule fois, quel que soit le serveur Discord depuis lequel elle a été jouée.
 
@@ -76,7 +80,7 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 ## Consulter les résultats et l’historique
 
 - **`/resultats`** réunit les parties terminées de tous les serveurs, de la plus récente à la plus ancienne. Sélectionner une partie affiche sa grille. Pendant la journée, les propositions détaillées sont réservées aux joueurs qui ont eux-mêmes trouvé le mot du jour. Les autres voient les couleurs, le statut et le nombre d’essais. Après minuit à Paris, utiliser l’option **jour** au format `JJ/MM/AAAA` pour consulter une journée passée et ses propositions.
-- **`/historique`** liste ses propres parties des jours précédents, y compris les parties inachevées qui ont expiré. Sélectionner une partie affiche ses essais enregistrés.
+- **`/historique`** affiche cinq parties par page, y compris les parties inachevées qui ont expiré. Sélectionner une partie ou utiliser **Choisir une date** pour ouvrir sa grille et retrouver la solution.
 
 Les deux commandes répondent en privé. Les boutons **Précédent** et **Suivant** permettent de parcourir les listes longues.
 

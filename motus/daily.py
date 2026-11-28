@@ -39,7 +39,7 @@ class DailyService:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.database = database
-        self._validator = lexicon.daily_validator()
+        self._validators = {expand: lexicon.daily_validator(expand_ligatures=expand) for expand in (False, True)}
         self._clock = clock
         self._solutions = {
             normalize_word(word, ignore_accents=DAILY_RULES.ignore_accents): word
@@ -73,7 +73,8 @@ class DailyService:
                 raise DailyGameError("Ta grille a changé. Relance `/motus` pour la reprendre.")
 
             # Une solution déjà réservée reste jouable après une mise à jour du lexique.
-            attempt = game.play(word, is_allowed=lambda key: key == puzzle["solution_key"] or self._validator(key))
+            validator = self._validators[game.rules.expand_ligatures]
+            attempt = game.play(word, is_allowed=lambda key: key == puzzle["solution_key"] or validator(key))
             timestamp = now.isoformat()
             await connection.execute(
                 """INSERT INTO daily_attempts (day_id, user_id, ordinal, word, submitted_at)
@@ -95,7 +96,8 @@ class DailyService:
 
     async def current_solution_key(self, connection: Connection, *, now: datetime) -> str:
         """Réserve le mot du jour dans la transaction qui prépare un autre mode."""
-        return (await self._puzzle(connection, self._day(now, None)))["solution_key"]
+        puzzle = await self._puzzle(connection, self._day(now, None))
+        return normalize_word(puzzle["solution_key"], ignore_accents=True)
 
     async def _puzzle(self, connection: Connection, day: date) -> Row:
         rows = await connection.execute_fetchall("SELECT * FROM daily_words WHERE day = ?", (day.isoformat(),))
@@ -111,24 +113,24 @@ class DailyService:
 
         cycle = (await connection.execute_fetchall("SELECT COALESCE(MAX(cycle), 1) FROM daily_words"))[0][0]
         used = await connection.execute_fetchall("SELECT solution_key FROM daily_words WHERE cycle = ?", (cycle,))
-        available = self._solutions.keys() - {row["solution_key"] for row in used}
+        available = self._solutions.keys() - {normalize_word(row["solution_key"], ignore_accents=True) for row in used}
         if not available:
             cycle += 1
             available = set(self._solutions)
 
         reserved_solutions = await connection.execute_fetchall(
-            """SELECT solution_key FROM training_games WHERE status = 'in_progress' AND word_length = ?
+            """SELECT solution_key FROM training_games WHERE status = 'in_progress'
             UNION SELECT solution_key FROM duels WHERE expires_at > ? AND status IN ('running', 'finished')""",
-            (DAILY_RULES.word_length, datetime.combine(day, time.min, PARIS).astimezone(UTC).isoformat()),
+            (datetime.combine(day, time.min, PARIS).astimezone(UTC).isoformat(),),
         )
-        unreserved = available - {row["solution_key"] for row in reserved_solutions}
+        unreserved = available - {normalize_word(row["solution_key"], ignore_accents=True) for row in reserved_solutions}
         key = choice(sorted(unreserved or available))
         expires = datetime.combine(day + timedelta(days=1), time.min, PARIS).astimezone(UTC)
         return (await connection.execute_fetchall(
             """INSERT INTO daily_words (day, solution, solution_key, cycle, word_length, max_attempts,
-                ignore_accents, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+                ignore_accents, expires_at, expand_ligatures) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
             (day.isoformat(), self._solutions[key], key, cycle, DAILY_RULES.word_length,
-             DAILY_RULES.max_attempts, int(DAILY_RULES.ignore_accents), expires.isoformat()),
+             DAILY_RULES.max_attempts, int(DAILY_RULES.ignore_accents), expires.isoformat(), DAILY_RULES.expand_ligatures),
         ))[0]
 
     async def _game(self, connection: Connection, puzzle: Row, player: str) -> Game:
@@ -142,7 +144,8 @@ class DailyService:
         attempts = await connection.execute_fetchall(
             "SELECT word FROM daily_attempts WHERE day_id = ? AND user_id = ? ORDER BY ordinal", keys,
         )
-        rules = GameRules(puzzle["word_length"], puzzle["max_attempts"], bool(puzzle["ignore_accents"]))
+        rules = GameRules(puzzle["word_length"], puzzle["max_attempts"], bool(puzzle["ignore_accents"]),
+                          bool(puzzle["expand_ligatures"]))
         return Game.restore(
             puzzle["solution"], rules, (row["word"] for row in attempts), status=GameStatus(rows[0]["status"]),
         )
