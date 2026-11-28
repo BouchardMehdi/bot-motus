@@ -5,9 +5,12 @@ import pytest_asyncio
 
 from motus.daily import DailyService
 from motus.database import Database
-from motus.game import GameStatus, Tile
+from motus.duel import DuelService
+from motus.game import GameRules, GameStatus, Tile
+from motus.history import HistoryMode, HistoryRef, HistoryService
 from motus.lexicon import Analysis, Entry, Lexicon
 from motus.results import ResultsError, ResultsService
+from motus.training import TrainingOptions, TrainingService
 
 
 @pytest_asyncio.fixture
@@ -103,3 +106,46 @@ async def test_paginated_results_and_history_have_no_duplicates(services):
     assert first.has_next and not second.has_next
     assert len(first.entries) == 5
     assert [entry.number for entry in (*first.entries, *second.entries)] == list(range(9, 0, -1))
+
+
+@pytest.mark.asyncio
+async def test_history_lists_own_games_and_navigates_across_modes_and_attempt_pages(services):
+    daily, results, clock = services
+    lexicon = Lexicon([Entry(word, 1, (Analysis(word, "NOM"),)) for word in ("arbre", "table")], exclusions=("table",))
+    training = TrainingService(daily, lexicon, clock=lambda: clock[0])
+    duels = DuelService(daily, lexicon, clock=lambda: clock[0])
+    history = HistoryService(daily.database, results, training, duels, clock=lambda: clock[0])
+    old_daily = await play(daily, 123, "POMME")
+    clock[0] += timedelta(minutes=2)
+    await play(daily, 123, "POMME")
+    board = await training.open(123, TrainingOptions(GameRules(5, None)))
+    for seen in range(8):
+        await training.play(123, board.number, "TABLE", attempts_seen=seen)
+    await training.play(123, board.number, "ARBRE", attempts_seen=8)
+    clock[0] += timedelta(minutes=1)
+    await training.open(123)
+    duel = await duels.create(444, 55, 123)
+    await duels.join(444, duel.number, 456)
+    await duels.start(444, duel.number, 123)
+
+    assert not (await history.page(123, mode=HistoryMode.DUEL)).entries
+    await duels.play(444, duel.number, 123, "ARBRE", seen=0)
+    await duels.play(444, duel.number, 456, "ARBRE", seen=0)
+    daily_ref = HistoryRef(HistoryMode.DAILY, old_daily.number)
+    training_ref = HistoryRef(HistoryMode.TRAINING, board.number)
+    duel_ref = HistoryRef(HistoryMode.DUEL, duel.number)
+
+    assert [entry.ref for entry in (await history.page(123)).entries] == [duel_ref, training_ref, daily_ref]
+    assert [entry.ref for entry in (await history.page(456)).entries] == [duel_ref]
+    assert [entry.ref for entry in (await history.page(123, mode=HistoryMode.TRAINING)).entries] == [training_ref]
+    assert await history.daily_ref(123, old_daily.day) == daily_ref
+
+    detail = await history.detail(123, training_ref, mode=None)
+    assert (detail.older, detail.newer) == (daily_ref, duel_ref)
+    assert (detail.grid.count, len(detail.grid.attempts)) == (9, 7)
+    detail = await history.detail(123, training_ref, mode=HistoryMode.TRAINING, attempts_page=1)
+    assert (detail.older, detail.newer) == (None, None)
+    assert (detail.grid.page, len(detail.grid.attempts)) == (1, 2)
+    assert (await history.detail(123, duel_ref, mode=HistoryMode.DUEL)).grid.player.user_id == 123
+    with pytest.raises(ResultsError):
+        await history.detail(456, training_ref, mode=None)

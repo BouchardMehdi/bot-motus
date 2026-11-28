@@ -32,6 +32,10 @@ class DuelError(ValueError):
     """Une action est indisponible pour ce duel."""
 
 
+class DuelGridProtected(DuelError):
+    """La grille contient des indices sur le mot du jour en cours."""
+
+
 @dataclass(frozen=True, slots=True)
 class DuelOptions:
     words: TrainingOptions = TrainingOptions()
@@ -387,7 +391,7 @@ class DuelService:
 
     async def _grid(self, connection: Connection, row: Row, player: DuelPlayer, now: datetime, *, page: int = 0) -> DuelGrid:
         if await self._protected(connection, row, now):
-            raise DuelError("La grille est momentanément indisponible.")
+            raise DuelGridProtected("La grille est momentanément indisponible.")
         page = max(0, min(page, (player.count - 1) // PAGE_SIZE))
         attempts = await connection.execute_fetchall(
             "SELECT word, tiles FROM duel_attempts WHERE duel_id = ? AND user_id = ? ORDER BY ordinal DESC LIMIT ? OFFSET ?",

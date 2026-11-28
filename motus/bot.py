@@ -11,11 +11,13 @@ from .daily_discord import daily_command
 from .duel import DuelService
 from .duel_discord import DuelButton, DuelDiscord, duel_commands
 from .grid_tiles import GridTiles
+from .history import HistoryService
+from .history_discord import history_command
 from .panel_discord import MotusPanelButton, PanelDiscord, help_command, rules_command
 from .profile import ProfileService
 from .profile_discord import profile_command
 from .results import ResultsService
-from .results_discord import history_command, results_command
+from .results_discord import results_command
 from .training import TrainingService
 from .training_discord import training_command
 
@@ -32,14 +34,15 @@ class MotusBot(discord.Client):
         self.test_guild = discord.Object(id=test_guild_id) if test_guild_id else None
         self.duel_ui = DuelDiscord(self, duels)
         results = ResultsService(daily.database)
+        history = HistoryService(daily.database, results, training, duels)
         profiles = ProfileService(daily.database)
-        self.panel_ui = PanelDiscord(self, daily, training, self.duel_ui, profiles, results)
+        self.panel_ui = PanelDiscord(self, daily, training, self.duel_ui, profiles, results, history)
         self.tree.add_command(help_command(self.panel_ui))
         self.tree.add_command(rules_command)
         self.tree.add_command(daily_command(daily))
         self.tree.add_command(profile_command(profiles, training, duels))
         self.tree.add_command(results_command(results))
-        self.tree.add_command(history_command(results))
+        self.tree.add_command(history_command(history))
         self.tree.add_command(training_command(training))
         self.tree.add_command(duel_commands(self.duel_ui))
 

@@ -80,7 +80,7 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 ## Consulter les résultats et l’historique
 
 - **`/resultats`** réunit les parties terminées de tous les serveurs, de la plus récente à la plus ancienne. Sélectionner une partie affiche sa grille. Pendant la journée, les propositions détaillées sont réservées aux joueurs qui ont eux-mêmes trouvé le mot du jour. Les autres voient les couleurs, le statut et le nombre d’essais. Après minuit à Paris, utiliser l’option **jour** au format `JJ/MM/AAAA` pour consulter une journée passée et ses propositions.
-- **`/historique`** affiche cinq parties par page, y compris les parties inachevées qui ont expiré. Sélectionner une partie ou utiliser **Choisir une date** pour ouvrir sa grille et retrouver la solution.
+- **`/historique`** affiche cinq parties par page. Le filtre permet de voir tous les modes, le **Mot du jour**, l’**Entraînement** ou le **Duel**. Ouvrir une grille pour passer à la **Partie plus ancienne** ou à la **Partie plus récente** dans le même filtre. **Page d’essais** permet de parcourir les essais d’une même partie par groupes de sept. **Choisir une date** retrouve un ancien Mot du jour. Les parties quotidiennes inachevées d’une journée passée restent consultables.
 
 Les deux commandes répondent en privé. Les boutons **Précédent** et **Suivant** permettent de parcourir les listes longues.
 
@@ -90,7 +90,7 @@ Lancer `/entrainement` pour jouer en solo ou reprendre une partie en cours aprè
 
 Les difficultés utilisent la fréquence des graphies dans le corpus. **Courants** correspond à au moins 10 occurrences par million, **Intermédiaires** à 1 à 9,999. **Tous niveaux** utilise l’ensemble des mots éligibles aux réglages. En cas de liste vide, changer un réglage pour élargir le choix.
 
-Les mots invalides laissent le nombre d’essais intact. Les boutons d’historique permettent de parcourir une partie longue. **Abandonner** termine la partie et **Rejouer** lance une nouvelle partie avec les mêmes réglages. Le tirage d’entraînement exclut les graphies équivalentes au mot du jour, même en mode accents stricts. Au changement de jour, le tirage quotidien privilégie les mots libres d’entraînement. Si une même solution doit être utilisée faute d’alternative pour le quotidien, la grille d’entraînement est temporairement masquée et reste abandonnable.
+Les mots invalides laissent le nombre d’essais intact. Les boutons **Page d’essais** parcourent les essais de la partie en cours. **Abandonner** termine la partie et **Rejouer** lance une nouvelle partie avec les mêmes réglages. Le tirage d’entraînement exclut les graphies équivalentes au mot du jour, même en mode accents stricts. Au changement de jour, le tirage quotidien privilégie les mots libres d’entraînement. Si une même solution doit être utilisée faute d’alternative pour le quotidien, la grille d’entraînement est temporairement masquée et reste abandonnable.
 
 Le profil affiche séparément les statistiques d’entraînement et celles des parties à essais illimités. Le taux de réussite et la moyenne d’essais portent sur les parties terminées, abandons compris. Les scores et séries du quotidien se calculent uniquement à partir des parties quotidiennes.
 

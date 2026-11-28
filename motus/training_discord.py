@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import date
 
 import discord
 from aiosqlite import OperationalError
@@ -9,7 +10,7 @@ from discord import app_commands
 
 from .daily_discord import check_owner
 from .game import GameRules, GameStatus, InvalidWordError
-from .grid_discord import GameView, attempt_text, game_card, keyboard_text
+from .grid_discord import NEWER_ATTEMPTS, OLDER_ATTEMPTS, GameView, attempt_page_footer, attempt_text, game_card, keyboard_text
 from .grid_tiles import GridTiles, tiles_for
 from .training import (
     MAX_ATTEMPTS, MAX_LETTERS, MIN_LETTERS, PAGE_SIZE, Difficulty, TrainingBoard, TrainingError, TrainingOptions,
@@ -25,12 +26,14 @@ _DIFFICULTY = {Difficulty.ALL: "Tous niveaux", Difficulty.COMMON: "Courants", Di
 _DATABASE_ERROR = "L’entraînement est momentanément indisponible. Réessaie dans un instant."
 
 
-def training_card(board: TrainingBoard, emojis: GridTiles | None = None) -> discord.ui.Container:
+def training_card(board: TrainingBoard, emojis: GridTiles | None = None, *, played_on: date | None = None) -> discord.ui.Container:
     rules = board.options.rules
     limit = rules.max_attempts
     progress = f"{board.count} essais · Illimités" if limit is None else f"{board.count}/{limit} essais"
     accents = "stricts" if not rules.ignore_accents else "ignorés"
     title = f"Entraînement #{board.number}"
+    if played_on is not None:
+        title += f" · {played_on:%d/%m/%Y}"
     description = (f"**{_STATUS[board.status]}** · {progress}\n"
                    f"-# {rules.word_length} lettres · {_DIFFICULTY[board.options.difficulty]} · Accents {accents}")
     if board.protected:
@@ -44,7 +47,7 @@ def training_card(board: TrainingBoard, emojis: GridTiles | None = None) -> disc
         ),
         keyboard=keyboard_text(board.attempts, rules, board.keyboard, emojis=emojis) if board.status is GameStatus.IN_PROGRESS else None,
         won=board.status is GameStatus.WON,
-        footer=f"Page {board.page + 1}/{board.last_page + 1} · Essais {first} à {first + len(board.attempts) - 1}" if board.last_page else "",
+        footer=attempt_page_footer(board.page, board.last_page, first, len(board.attempts)),
     )
 
 
@@ -87,13 +90,13 @@ class TrainingView(GameView):
     async def replay(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.update(interaction, lambda: self.service.replay(interaction.user.id, self.board.number))
 
-    @navigation.button(label="Essais précédents")
+    @navigation.button(label=OLDER_ATTEMPTS)
     async def older(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.update(interaction, lambda: self.service.board(
             interaction.user.id, self.board.number, page=self.board.page + 1,
         ))
 
-    @navigation.button(label="Essais récents")
+    @navigation.button(label=NEWER_ATTEMPTS)
     async def newer(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.update(interaction, lambda: self.service.board(
             interaction.user.id, self.board.number, page=self.board.page - 1,

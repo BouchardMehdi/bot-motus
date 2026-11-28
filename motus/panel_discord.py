@@ -12,10 +12,12 @@ from discord import app_commands
 from .daily import PARIS, DailyService
 from .daily_discord import check_owner, open_daily
 from .duel_discord import DuelDiscord
+from .history import HistoryService
+from .history_discord import show_history
 from .profile import ProfileService
 from .profile_discord import show_profile
 from .results import ResultsService
-from .results_discord import show_daily_results, show_history
+from .results_discord import show_daily_results
 from .training import TrainingService
 from .training_discord import training_menu
 
@@ -57,7 +59,7 @@ def game_panel() -> discord.ui.View:
 class PanelDiscord:
     def __init__(
         self, client: discord.Client, daily: DailyService, training: TrainingService, duel_ui: DuelDiscord,
-        profiles: ProfileService, results: ResultsService,
+        profiles: ProfileService, results: ResultsService, history: HistoryService,
     ) -> None:
         self.client = client
         self.daily = daily
@@ -65,6 +67,7 @@ class PanelDiscord:
         self.duel_ui = duel_ui
         self.profiles = profiles
         self.results = results
+        self.history = history
         self._publish_lock = asyncio.Lock()
 
     async def handle(self, interaction: discord.Interaction, action: str) -> None:
@@ -189,7 +192,7 @@ class ConsultView(discord.ui.View):
         elif action == "results":
             await show_daily_results(interaction, self.ui.results)
         elif action == "history":
-            await show_history(interaction, self.ui.results)
+            await show_history(interaction, self.ui.history)
         elif action == "rules":
             await _show_rules(interaction)
         else:
