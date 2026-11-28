@@ -5,6 +5,7 @@ from collections.abc import Mapping
 import discord
 
 from .game import Attempt, GameRules, Tile, best_letter_tiles
+from .grid_tiles import STATES, GridTiles
 
 _TILES = {Tile.CORRECT: "🟩", Tile.PRESENT: "🟨", Tile.ABSENT: "◾"}
 _KEY_ROWS = ("AZERTYUIOP", "QSDFGHJKLM", "WXCVBNŒÆ")
@@ -13,25 +14,34 @@ _LEGEND = "-# 🟩 Bien placée · 🟨 Ailleurs · ◾ Absente"
 
 
 def game_card(
-    title: str, description: str = "", *, grid: str | None = None, keyboard: str | None = None,
+    title: str, description: str = "", *, grid: str | tuple[str, ...] | None = None,
     footer: str = "", won: bool = False,
 ) -> discord.ui.Container:
     accent = 0x2D9069 if won else 0x5865F2
     header = f"### {title}\n{description}" if description else f"### {title}"
     card = discord.ui.Container(discord.ui.TextDisplay(header), accent_colour=accent)
-    if grid is not None:
+    if isinstance(grid, tuple):
+        for line in grid:
+            card.add_item(discord.ui.TextDisplay(line))
+    elif grid is not None:
         card.add_item(discord.ui.Separator())
         card.add_item(discord.ui.TextDisplay(f"{grid}\n{_LEGEND}"))
-    if keyboard is not None:
-        card.add_item(discord.ui.Separator(visible=False))
-        card.add_item(discord.ui.TextDisplay(f"**Clavier**\n{keyboard}"))
     if footer:
         card.add_item(discord.ui.TextDisplay(f"-# {footer}"))
     return card
 
 
 class GameView(discord.ui.LayoutView):
-    def add_card(self, card: discord.ui.Container) -> None:
+    def add_card(self, card: discord.ui.Container, *, keyboard: str | None = None) -> None:
+        if keyboard is not None:
+            button = discord.ui.Button(label="Clavier")
+
+            async def show_keyboard(interaction: discord.Interaction) -> None:
+                await interaction.response.send_message(f"**Clavier**\n{keyboard}", ephemeral=True)
+
+            button.callback = show_keyboard
+            row = self.children[0]
+            row.add_item(button)
         for item in self.children:
             self.remove_item(item)
             card.add_item(item)
@@ -41,8 +51,14 @@ class GameView(discord.ui.LayoutView):
 def grid_text(
     rows: tuple[tuple[Tile, ...], ...], *, columns: int, row_count: int,
     words: tuple[str, ...] | None = None, first: int | None = None, active: bool = False,
-) -> str:
-    """Affiche les sept lignes d’un quotidien, y compris celles restées vides."""
+    emojis: GridTiles | None = None,
+) -> str | tuple[str, ...]:
+    """Une suite d’emojis par rangée, avec un rendu texte si un emoji manque."""
+    if emojis is not None:
+        custom = _emoji_rows(emojis, rows, words, columns, row_count, active)
+        if custom is not None:
+            return custom
+
     lines = []
     number_rows = first is not None or columns > _MOBILE_COLUMNS
     first = first if first is not None else 1
@@ -69,11 +85,30 @@ def grid_text(
 
 def attempt_text(
     attempts: tuple[Attempt, ...], rules: GameRules, *, row_count: int, first: int | None = None, active: bool,
-) -> str:
+    emojis: GridTiles | None = None,
+) -> str | tuple[str, ...]:
     return grid_text(
         tuple(attempt.tiles for attempt in attempts), columns=rules.word_length, row_count=row_count,
-        words=tuple(attempt.word for attempt in attempts), first=first, active=active,
+        words=tuple(attempt.word for attempt in attempts), first=first, active=active, emojis=emojis,
     )
+
+
+def _emoji_rows(
+    emojis: GridTiles, rows: tuple[tuple[Tile, ...], ...], words: tuple[str, ...] | None,
+    columns: int, row_count: int, active: bool,
+) -> tuple[str, ...] | None:
+    blank = emojis.get("open" if active else "spare")
+    lines = []
+    for index in range(row_count):
+        if index < len(rows):
+            letters = ("",) * columns if words is None else words[index]
+            cells = [emojis.get(STATES[tile], letter) for tile, letter in zip(rows[index], letters, strict=True)]
+        else:
+            cells = [blank] * columns
+        if any(cell is None for cell in cells):
+            return None
+        lines.append(" ".join(cell for cell in cells if cell is not None))
+    return tuple(lines)
 
 
 def keyboard_text(

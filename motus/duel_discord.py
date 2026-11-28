@@ -11,6 +11,7 @@ from discord import app_commands
 
 from .daily_discord import check_owner
 from .grid_discord import GameView, attempt_text, game_card, keyboard_text
+from .grid_tiles import GridTiles, tiles_for
 from .duel import DuelEntry, DuelError, DuelGrid, DuelOptions, DuelPanel, DuelService, DuelStatus
 from .game import GameRules, GameStatus, InvalidWordError
 from .training import PAGE_SIZE, Difficulty, TrainingError, TrainingOptions
@@ -322,7 +323,7 @@ class DuelDiscord:
 
     async def edit_grid(self, interaction: discord.Interaction, grid: DuelGrid, *, target: int | None = None) -> None:
         message = await interaction.edit_original_response(
-            content=None, embeds=[], attachments=[], view=DuelGridView(self, grid, interaction.user.id, target),
+            content=None, embeds=[], attachments=[], view=DuelGridView(self, grid, interaction.user.id, target, tiles_for(interaction)),
             allowed_mentions=discord.AllowedMentions.none(),
         )
         if grid.status is DuelStatus.RUNNING and target is None:
@@ -411,7 +412,9 @@ class DuelGridView(GameView):
     actions = discord.ui.ActionRow()
     navigation = discord.ui.ActionRow()
 
-    def __init__(self, ui: DuelDiscord, grid: DuelGrid, owner: int, target: int | None) -> None:
+    def __init__(
+        self, ui: DuelDiscord, grid: DuelGrid, owner: int, target: int | None, emojis: GridTiles | None = None,
+    ) -> None:
         super().__init__(timeout=1800)
         self.ui = ui
         self.service = ui.service
@@ -427,7 +430,9 @@ class DuelGridView(GameView):
             self.remove_item(self.actions)
         if not grid.last_page:
             self.remove_item(self.navigation)
-        self.add_card(grid_card(grid, active=not self.guess.disabled))
+        active = not self.guess.disabled
+        keyboard = keyboard_text(grid.attempts, grid.words.rules, grid.keyboard) if active else None
+        self.add_card(grid_card(grid, active=active, emojis=emojis), keyboard=keyboard)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner)
@@ -492,7 +497,7 @@ class DuelGuessModal(discord.ui.Modal):
         ))
 
 
-def grid_card(grid: DuelGrid, *, active: bool) -> discord.ui.Container:
+def grid_card(grid: DuelGrid, *, active: bool, emojis: GridTiles | None = None) -> discord.ui.Container:
     rules = grid.words.rules
     count = grid.player.count
     progress = f"{count} essais · Illimités" if rules.max_attempts is None else f"{count}/{rules.max_attempts} essais"
@@ -505,9 +510,9 @@ def grid_card(grid: DuelGrid, *, active: bool) -> discord.ui.Container:
     first = count - grid.page * PAGE_SIZE - len(grid.attempts) + 1
     return game_card(
         f"Grille du duel #{grid.number}", text,
-        grid=attempt_text(grid.attempts, rules, row_count=row_count, first=first, active=active),
-        keyboard=keyboard_text(grid.attempts, rules, grid.keyboard), won=grid.player.status is GameStatus.WON,
-        footer=f"Page {grid.page + 1}/{grid.last_page + 1}" if grid.last_page else "",
+        grid=attempt_text(grid.attempts, rules, row_count=row_count, first=first, active=active, emojis=emojis),
+        won=grid.player.status is GameStatus.WON,
+        footer=f"Page {grid.page + 1}/{grid.last_page + 1} · Essais {first} à {first + len(grid.attempts) - 1}" if grid.last_page else "",
     )
 
 

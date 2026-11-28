@@ -57,13 +57,15 @@ Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la
 
 1. Lancer `/motus` dans un salon. La grille est visible uniquement par la personne qui joue.
 2. Cliquer sur **Proposer un mot** et saisir un mot de 5 lettres. Les accents sont ignorés pour la comparaison. Un mot inconnu ne consomme aucun essai. Chaque lettre bien placée apparaît en vert, une lettre présente ailleurs en jaune et une lettre absente ou en trop en gris.
-3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. La grille apparaît directement dans Discord, avec des cases en texte et un clavier qui conserve le meilleur état de chaque lettre. Le bouton **Partager la grille** publie les sept lignes dans le salon, avec les lignes inutilisées en sombre. Le partage affiche uniquement les couleurs.
+3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Chaque lettre apparaît dans son carré coloré, directement dans le message Discord. Le bouton **Clavier** ouvre le meilleur état de chaque lettre. **Partager la grille** publie les sept lignes dans le salon, avec les lignes inutilisées en sombre et les lettres masquées.
 
 Les solutions et les propositions acceptent les pluriels, les féminins et les verbes à l’infinitif. Les formes uniquement conjuguées, les noms propres, les sigles et les abréviations sont exclus. Un mot comme `PORTE` reste valable grâce à son usage comme nom commun. `ECOLE` et `ÉCOLE` sont équivalents à la saisie. La grille affiche la graphie de la solution après une victoire. Les solutions sont tirées parmi tous les niveaux de difficulté.
 
 Pour départager deux victoires à nombre d’essais égal, le temps de résolution correspond à la durée entre la première ouverture de la grille et la bonne réponse. Ces deux instants sont déjà enregistrés dans `daily_games` (`started_at` et `finished_at`). Rouvrir une grille ne remet pas le compteur à zéro.
 
 Le changement de journée suit minuit à Paris. Au premier accès au quotidien ou à l’entraînement de la journée, Motus réserve le mot commun à tous les serveurs et expire les anciennes parties quotidiennes inachevées. Les anciens formulaires du quotidien sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
+
+Les cases sont des emojis de l’application Discord. Pour une nouvelle application, installer les dépendances avec `python -m pip install -r requirements-dev.txt`, puis lancer `python -m scripts.install_grid_emojis` une fois depuis la racine du dépôt avec le `.env` de cette application. Le script ajoute seulement les emojis manquants. Redémarrer le bot pour charger la liste. Le rendu texte reste disponible si un emoji manque. Les lettres des emojis utilisent Barlow Semi Condensed. [Police](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/barlowsemicondensed) · [Licence SIL Open Font License](motus/fonts/OFL.txt)
 
 ## Consulter un profil
 

@@ -10,6 +10,7 @@ from discord import app_commands
 from .daily_discord import check_owner
 from .game import GameRules, GameStatus, InvalidWordError
 from .grid_discord import GameView, attempt_text, game_card, keyboard_text
+from .grid_tiles import GridTiles, tiles_for
 from .training import (
     MAX_ATTEMPTS, MAX_LETTERS, MIN_LETTERS, PAGE_SIZE, Difficulty, TrainingBoard, TrainingError, TrainingOptions,
     TrainingService,
@@ -24,7 +25,7 @@ _DIFFICULTY = {Difficulty.ALL: "Tous niveaux", Difficulty.COMMON: "Courants", Di
 _DATABASE_ERROR = "L’entraînement est momentanément indisponible. Réessaie dans un instant."
 
 
-def training_card(board: TrainingBoard) -> discord.ui.Container:
+def training_card(board: TrainingBoard, emojis: GridTiles | None = None) -> discord.ui.Container:
     rules = board.options.rules
     limit = rules.max_attempts
     progress = f"{board.count} essais · Illimités" if limit is None else f"{board.count}/{limit} essais"
@@ -39,10 +40,10 @@ def training_card(board: TrainingBoard) -> discord.ui.Container:
     first = board.count - board.page * PAGE_SIZE - len(board.attempts) + 1
     return game_card(
         title, description, grid=attempt_text(
-            board.attempts, rules, row_count=row_count, first=first, active=board.status is GameStatus.IN_PROGRESS,
+            board.attempts, rules, row_count=row_count, first=first, active=board.status is GameStatus.IN_PROGRESS, emojis=emojis,
         ),
-        keyboard=keyboard_text(board.attempts, rules, board.keyboard), won=board.status is GameStatus.WON,
-        footer=f"Page {board.page + 1}/{board.last_page + 1}" if board.last_page else "",
+        won=board.status is GameStatus.WON,
+        footer=f"Page {board.page + 1}/{board.last_page + 1} · Essais {first} à {first + len(board.attempts) - 1}" if board.last_page else "",
     )
 
 
@@ -50,7 +51,7 @@ class TrainingView(GameView):
     actions = discord.ui.ActionRow()
     navigation = discord.ui.ActionRow()
 
-    def __init__(self, service: TrainingService, board: TrainingBoard, owner_id: int) -> None:
+    def __init__(self, service: TrainingService, board: TrainingBoard, owner_id: int, emojis: GridTiles | None = None) -> None:
         super().__init__(timeout=900)
         self.service = service
         self.board = board
@@ -66,7 +67,8 @@ class TrainingView(GameView):
                 self.actions.remove_item(button)
         if board.last_page == 0 or board.protected:
             self.remove_item(self.navigation)
-        self.add_card(training_card(board))
+        keyboard = keyboard_text(board.attempts, board.options.rules, board.keyboard) if not self.guess.disabled else None
+        self.add_card(training_card(board, emojis), keyboard=keyboard)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner_id)
@@ -132,7 +134,7 @@ class TrainingModal(discord.ui.Modal):
 
 async def _edit_board(interaction: discord.Interaction, service: TrainingService, board: TrainingBoard) -> None:
     await interaction.edit_original_response(
-        content=None, embeds=[], attachments=[], view=TrainingView(service, board, interaction.user.id),
+        content=None, embeds=[], attachments=[], view=TrainingView(service, board, interaction.user.id, tiles_for(interaction)),
     )
 
 

@@ -11,6 +11,7 @@ from .daily import PARIS
 from .daily_discord import check_owner
 from .game import GameStatus
 from .grid_discord import GameView, game_card, grid_text
+from .grid_tiles import GridTiles, tiles_for
 from .results import Result, ResultGrid, ResultsError, ResultsPage, ResultsService
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,7 @@ def page_embed(page: ResultsPage) -> discord.Embed:
     return embed
 
 
-def result_card(grid: ResultGrid, player_name: str) -> discord.ui.Container:
+def result_card(grid: ResultGrid, player_name: str, emojis: GridTiles | None = None) -> discord.ui.Container:
     result = grid.result
     player = discord.utils.escape_markdown(player_name)
     description = f"**{player}** · {_summary(result)}"
@@ -70,7 +71,7 @@ def result_card(grid: ResultGrid, player_name: str) -> discord.ui.Container:
     footer = "Trouve le mot du jour ou attends minuit à Paris pour voir les propositions." if grid.words is None else ""
     return game_card(
         f"Motus #{result.number} · {result.day:%d/%m/%Y}", description,
-        grid=grid_text(grid.tiles, columns=grid.word_length, row_count=result.limit, words=grid.words),
+        grid=grid_text(grid.tiles, columns=grid.word_length, row_count=result.limit, words=grid.words, emojis=emojis),
         footer=footer, won=result.status is GameStatus.WON,
     )
 
@@ -160,7 +161,7 @@ async def _show_grid(
     else:
         name = await _player_name(interaction, grid.result.player_id)
         view = GameView()
-        view.add_card(result_card(grid, name))
+        view.add_card(result_card(grid, name, tiles_for(interaction)))
         await interaction.edit_original_response(
             content=None, embeds=[], attachments=[], view=view, allowed_mentions=discord.AllowedMentions.none(),
         )

@@ -9,6 +9,7 @@ from discord import app_commands
 from .daily import DailyBoard, DailyGameError, DailyService
 from .game import GameFinishedError, GameStatus, InvalidWordError
 from .grid_discord import GameView, attempt_text, game_card, grid_text, keyboard_text
+from .grid_tiles import GridTiles, tiles_for
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ _STATUS = {
 _DATABASE_ERROR = "La partie est momentanément indisponible. Réessaie dans un instant."
 
 
-def board_card(board: DailyBoard) -> discord.ui.Container:
+def board_card(board: DailyBoard, emojis: GridTiles | None = None) -> discord.ui.Container:
     limit = board.rules.max_attempts
     assert limit is not None
     used = len(board.attempts)
@@ -32,8 +33,8 @@ def board_card(board: DailyBoard) -> discord.ui.Container:
         progress += f" · {limit - used} restants"
     return game_card(
         f"Motus #{board.number}", f"**{status}** · {progress}",
-        grid=attempt_text(board.attempts, board.rules, row_count=limit, active=active),
-        keyboard=keyboard_text(board.attempts, board.rules), won=board.status is GameStatus.WON,
+        grid=attempt_text(board.attempts, board.rules, row_count=limit, active=active, emojis=emojis),
+        won=board.status is GameStatus.WON,
     )
 
 
@@ -46,7 +47,7 @@ def share_text(board: DailyBoard) -> str:
 
 async def _edit_board(interaction: discord.Interaction, service: DailyService, board: DailyBoard) -> None:
     await interaction.edit_original_response(
-        content=None, embeds=[], attachments=[], view=DailyView(service, board, interaction.user.id),
+        content=None, embeds=[], attachments=[], view=DailyView(service, board, interaction.user.id, tiles_for(interaction)),
     )
 
 
@@ -60,18 +61,20 @@ async def check_owner(interaction: discord.Interaction, owner_id: int) -> bool:
 class DailyView(GameView):
     actions = discord.ui.ActionRow()
 
-    def __init__(self, service: DailyService, board: DailyBoard, owner_id: int) -> None:
+    def __init__(self, service: DailyService, board: DailyBoard, owner_id: int, emojis: GridTiles | None = None) -> None:
         super().__init__(timeout=900)
         self.service = service
         self.board = board
         self.owner_id = owner_id
+        self.emojis = emojis
         self.guess.disabled = board.status is not GameStatus.IN_PROGRESS
         self.share.disabled = board.status not in _SHAREABLE
         if self.guess.disabled:
             self.actions.remove_item(self.guess)
         if self.share.disabled:
             self.actions.remove_item(self.share)
-        self.add_card(board_card(board))
+        keyboard = keyboard_text(board.attempts, board.rules) if not self.guess.disabled else None
+        self.add_card(board_card(board, emojis), keyboard=keyboard)
         self._sharing = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -95,6 +98,7 @@ class DailyView(GameView):
             assert limit is not None
             grid = grid_text(
                 tuple(attempt.tiles for attempt in board.attempts), columns=board.rules.word_length, row_count=limit,
+                emojis=self.emojis,
             )
             view = GameView()
             view.add_card(game_card(share_text(board), grid=grid, won=board.status is GameStatus.WON))
