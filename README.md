@@ -84,13 +84,15 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 
 Les deux commandes répondent en privé. Les boutons **Précédent** et **Suivant** permettent de parcourir les listes longues.
 
+Les boutons **Page d’essais** servent aussi à parcourir la grille d’un entraînement ou d’un duel en cours lorsque la partie dépasse sept essais.
+
 ## Jouer en entraînement
 
 Lancer `/entrainement` pour jouer en solo ou reprendre une partie en cours après un redémarrage. Pour une nouvelle partie, les réglages par défaut sont 5 lettres, 7 essais et les accents ignorés. Les options permettent de choisir de 4 à 10 lettres, de 1 à 30 essais ou les essais illimités, ainsi que les accents stricts. Les options de conjugaison, de pluriel, de féminin et de nom propre filtrent les solutions. Les noms propres disponibles dépendent des analyses du lexique.
 
 Les difficultés utilisent la fréquence des graphies dans le corpus. **Courants** correspond à au moins 10 occurrences par million, **Intermédiaires** à 1 à 9,999. **Tous niveaux** utilise l’ensemble des mots éligibles aux réglages. En cas de liste vide, changer un réglage pour élargir le choix.
 
-Les mots invalides laissent le nombre d’essais intact. Les boutons **Page d’essais** parcourent les essais de la partie en cours. **Abandonner** termine la partie et **Rejouer** lance une nouvelle partie avec les mêmes réglages. Le tirage d’entraînement exclut les graphies équivalentes au mot du jour, même en mode accents stricts. Au changement de jour, le tirage quotidien privilégie les mots libres d’entraînement. Si une même solution doit être utilisée faute d’alternative pour le quotidien, la grille d’entraînement est temporairement masquée et reste abandonnable.
+Les mots invalides laissent le nombre d’essais intact. Les boutons d’historique permettent de parcourir une partie longue. **Abandonner** termine la partie et **Rejouer** lance une nouvelle partie avec les mêmes réglages. Le tirage d’entraînement exclut les graphies équivalentes au mot du jour, même en mode accents stricts. Au changement de jour, le tirage quotidien privilégie les mots libres d’entraînement. Si une même solution doit être utilisée faute d’alternative pour le quotidien, la grille d’entraînement est temporairement masquée et reste abandonnable.
 
 Le profil affiche séparément les statistiques d’entraînement et celles des parties à essais illimités. Le taux de réussite et la moyenne d’essais portent sur les parties terminées, abandons compris. Les scores et séries du quotidien se calculent uniquement à partir des parties quotidiennes.
 
