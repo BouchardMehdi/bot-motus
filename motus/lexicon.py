@@ -10,6 +10,7 @@ from pathlib import Path
 from .game import DAILY_RULES, GameRules, normalize_word
 
 DEFAULT_LEXICON_PATH = Path(__file__).resolve().parents[1] / "words" / "lexique.json.gz"
+DAILY_EXCLUSIONS_PATH = DEFAULT_LEXICON_PATH.with_name("exclusions-quotidien.txt")
 LEXICON_FORMAT = 1
 _COMMON_CATEGORIES = {"NOM", "ADJ", "ADV", "PRO", "PRE", "CON", "ART", "ONO"}
 _CONJUGATED_MOODS = {"ind", "sub", "cnd", "imp"}
@@ -66,11 +67,19 @@ class SolutionFilters:
         return True
 
 
+_DAILY_FILTERS = SolutionFilters(
+    allow_conjugated=False, allow_plurals=True, allow_feminines=True, allow_proper_nouns=False,
+)
+
+
 class Lexicon:
-    def __init__(self, entries: Iterable[Entry], *, exclusions: Iterable[str] = ()) -> None:
+    def __init__(
+        self, entries: Iterable[Entry], *, exclusions: Iterable[str] = (), daily_exclusions: Iterable[str] = (),
+    ) -> None:
         self._entries: dict[int, list[Entry]] = defaultdict(list)
         self._guess_keys: dict[tuple[int, bool], set[str]] = defaultdict(set)
         self._excluded = {normalize_word(word, ignore_accents=True) for word in exclusions}
+        self._daily_excluded = {normalize_word(word, ignore_accents=True) for word in daily_exclusions}
         for entry in entries:
             length = len(entry.word)
             self._entries[length].append(entry)
@@ -99,14 +108,26 @@ class Lexicon:
             for records in document["entries"].values()
             for record in records
         )
-        return cls(entries, exclusions=document["exclusions"])
+        return cls(entries, exclusions=document["exclusions"], daily_exclusions=read_exclusions(DAILY_EXCLUSIONS_PATH))
 
     def validator(self, rules: GameRules) -> Callable[[str], bool]:
         """Renvoie le validateur de clés normalisées attendu par Game.play."""
         return self._guess_keys.get((rules.word_length, rules.ignore_accents), set()).__contains__
 
     def daily_solutions(self) -> tuple[str, ...]:
-        return self.solutions(DAILY_RULES)
+        return tuple(
+            word for word in self.solutions(DAILY_RULES, _DAILY_FILTERS)
+            if normalize_word(word, ignore_accents=True) not in self._daily_excluded
+        )
+
+    def daily_validator(self) -> Callable[[str], bool]:
+        """Accepte les clés dont au moins un usage convient au mot du jour."""
+        keys = {
+            normalize_word(entry.word, ignore_accents=True)
+            for entry in self._entries.get(DAILY_RULES.word_length, ())
+            if any(_DAILY_FILTERS.accepts_analysis(entry.word, analysis) for analysis in entry.analyses)
+        }
+        return (keys - self._daily_excluded).__contains__
 
     def solutions(self, rules: GameRules, filters: SolutionFilters = SolutionFilters()) -> tuple[str, ...]:
         """Fournit une graphie éligible par clé selon les règles de la partie."""
@@ -125,6 +146,14 @@ class Lexicon:
                 eligible[key] = entry
 
         return tuple(eligible[key].word for key in sorted(eligible))
+
+
+def read_exclusions(path: Path) -> set[str]:
+    return {
+        normalize_word(line, ignore_accents=True)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
 
 
 def _spelling_order(entry: Entry) -> tuple[float, str]:

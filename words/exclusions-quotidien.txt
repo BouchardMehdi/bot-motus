@@ -1,0 +1,18 @@
+# Sigles et abréviations à écarter des solutions et propositions du Mot du jour.
+# Le lexique peut les étiqueter comme noms communs.
+etc
+infos
+laser
+maths
+ovni
+ovnis
+photo
+photos
+profs
+radar
+radars
+resto
+sida
+smic
+svp
+wifi

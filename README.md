@@ -59,6 +59,10 @@ Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la
 2. Cliquer sur **Proposer un mot** et saisir un mot de 5 lettres. Les accents sont ignorés pour la comparaison. Un mot inconnu ne consomme aucun essai. Chaque lettre bien placée apparaît en vert, une lettre présente ailleurs en jaune et une lettre absente ou en trop en gris.
 3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Après la partie, le bouton **Partager la grille** publie les couleurs dans le salon.
 
+Les solutions et les propositions acceptent les pluriels, les féminins et les verbes à l’infinitif. Les formes uniquement conjuguées, les noms propres, les sigles et les abréviations sont exclus. Un mot comme `PORTE` reste valable grâce à son usage comme nom commun. `ECOLE` et `ÉCOLE` sont équivalents à la saisie. La grille affiche la graphie de la solution après une victoire. Les solutions sont tirées parmi tous les niveaux de difficulté.
+
+Pour départager deux victoires à nombre d’essais égal, le temps de résolution correspond à la durée entre la première ouverture de la grille et la bonne réponse. Ces deux instants sont déjà enregistrés dans `daily_games` (`started_at` et `finished_at`). Rouvrir une grille ne remet pas le compteur à zéro.
+
 Le changement de journée suit minuit à Paris. Au premier accès au quotidien ou à l’entraînement de la journée, Motus réserve le mot commun à tous les serveurs et expire les anciennes parties quotidiennes inachevées. Les anciens formulaires du quotidien sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
 
 ## Consulter un profil
@@ -122,14 +126,14 @@ from motus.lexicon import Lexicon
 lexique = Lexicon.load()
 solutions = lexique.daily_solutions()
 partie = Game(solutions[0], DAILY_RULES)
-essai = partie.play("MANGE", is_allowed=lexique.validator(DAILY_RULES))
+essai = partie.play("PORTE", is_allowed=lexique.daily_validator())
 ```
 
-`daily_solutions()` fournit une seule graphie par clé sans accents, pour un tirage uniforme parmi ces clés par le service quotidien. Quand plusieurs graphies éligibles ont la même clé, le moteur lexical retient la plus fréquente dans le corpus, puis la première par ordre lexicographique en cas d’égalité. Tous les niveaux de fréquence sont admis pour le quotidien. Pour les autres modes, `solutions(rules, filters)` peut filtrer les catégories, les formes fléchies et la fréquence d’apparition par million de mots. La validation des propositions reste indépendante de ces filtres.
+`daily_solutions()` fournit une seule graphie par clé sans accents, pour un tirage uniforme parmi ces clés par le service quotidien. Quand plusieurs graphies éligibles ont la même clé, le moteur lexical retient la plus fréquente dans le corpus, puis la première par ordre lexicographique en cas d’égalité. Tous les niveaux de fréquence sont admis pour le quotidien. Pour l’entraînement et le duel, `solutions(rules, filters)` permet de régler les catégories, les formes fléchies et le niveau de difficulté. Leur validation des propositions reste indépendante de leurs filtres de tirage.
 
-Pour ajouter une graphie ou une analyse, éditer `words/inclusions.tsv`. Les colonnes sont le mot, le lemme, le code grammatical, le genre, le nombre et, si nécessaire, les codes verbaux séparés par une virgule. Pour retirer une graphie des solutions, l’ajouter dans `words/exclusions.txt`. L’exclusion s’applique aussi à ses équivalents sans accents. Régénérer le fichier après chaque modification.
+Pour ajouter une graphie ou une analyse, éditer `words/inclusions.tsv`. Les colonnes sont le mot, le lemme, le code grammatical, le genre, le nombre et, si nécessaire, les codes verbaux séparés par une virgule. Pour retirer une graphie des solutions de tous les modes, l’ajouter dans `words/exclusions.txt`. Régénérer le lexique après une modification de ces deux fichiers. `words/exclusions-quotidien.txt` retire une graphie des solutions et des propositions du seul Mot du jour. Ce fichier est lu au démarrage. Ces exclusions s’appliquent aussi aux équivalents sans accents.
 
-Lexique provient d’un corpus de sous-titres. Sa couverture dépend du corpus et ses étiquettes peuvent contenir des erreurs. Les mots composés avec espaces, traits d’union ou apostrophes sont écartés par les règles de saisie. Les sigles, abréviations et noms propres sont incomplètement identifiés par la source. Les exclusions manuelles complètent le filtrage. L’option autorisant les noms propres s’applique aux analyses explicitement renseignées avec `NOM:pro`. Les formes verbales sans mode renseigné restent acceptées en proposition. Les règles de solution s’appliquent à chaque analyse indépendamment, ce qui garde par exemple `FERME` grâce à son usage comme nom.
+Lexique provient d’un corpus de sous-titres. Sa couverture dépend du corpus et ses étiquettes peuvent contenir des erreurs. Les mots composés avec espaces, traits d’union ou apostrophes sont écartés par les règles de saisie. Les sigles, abréviations et noms propres sont incomplètement identifiés par la source. Les exclusions manuelles complètent le filtrage. Dans les modes configurables, l’option autorisant les noms propres pour le tirage s’applique aux analyses explicitement renseignées avec `NOM:pro`.
 
 ## Arborescence
 
