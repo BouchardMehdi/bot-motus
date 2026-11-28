@@ -34,6 +34,7 @@ def board_card(board: DailyBoard, emojis: GridTiles | None = None) -> discord.ui
     return game_card(
         f"Motus #{board.number}", f"**{status}** · {progress}",
         grid=attempt_text(board.attempts, board.rules, row_count=limit, active=active, emojis=emojis),
+        keyboard=keyboard_text(board.attempts, board.rules, emojis=emojis) if active else None,
         won=board.status is GameStatus.WON,
     )
 
@@ -73,8 +74,7 @@ class DailyView(GameView):
             self.actions.remove_item(self.guess)
         if self.share.disabled:
             self.actions.remove_item(self.share)
-        keyboard = keyboard_text(board.attempts, board.rules) if not self.guess.disabled else None
-        self.add_card(board_card(board, emojis), keyboard=keyboard)
+        self.add_card(board_card(board, emojis))
         self._sharing = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:

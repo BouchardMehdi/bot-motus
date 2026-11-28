@@ -430,9 +430,7 @@ class DuelGridView(GameView):
             self.remove_item(self.actions)
         if not grid.last_page:
             self.remove_item(self.navigation)
-        active = not self.guess.disabled
-        keyboard = keyboard_text(grid.attempts, grid.words.rules, grid.keyboard) if active else None
-        self.add_card(grid_card(grid, active=active, emojis=emojis), keyboard=keyboard)
+        self.add_card(grid_card(grid, active=not self.guess.disabled, emojis=emojis))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner)
@@ -511,6 +509,7 @@ def grid_card(grid: DuelGrid, *, active: bool, emojis: GridTiles | None = None) 
     return game_card(
         f"Grille du duel #{grid.number}", text,
         grid=attempt_text(grid.attempts, rules, row_count=row_count, first=first, active=active, emojis=emojis),
+        keyboard=keyboard_text(grid.attempts, rules, grid.keyboard, emojis=emojis) if active else None,
         won=grid.player.status is GameStatus.WON,
         footer=f"Page {grid.page + 1}/{grid.last_page + 1} · Essais {first} à {first + len(grid.attempts) - 1}" if grid.last_page else "",
     )

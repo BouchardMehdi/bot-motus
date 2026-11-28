@@ -57,7 +57,7 @@ Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la
 
 1. Lancer `/motus` dans un salon. La grille est visible uniquement par la personne qui joue.
 2. Cliquer sur **Proposer un mot** et saisir un mot de 5 lettres. Les accents sont ignorés pour la comparaison. Un mot inconnu ne consomme aucun essai. Chaque lettre bien placée apparaît en vert, une lettre présente ailleurs en jaune et une lettre absente ou en trop en gris.
-3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Chaque lettre apparaît dans son carré coloré, directement dans le message Discord. Le bouton **Clavier** ouvre le meilleur état de chaque lettre. **Partager la grille** publie les sept lignes dans le salon, avec les lignes inutilisées en sombre et les lettres masquées.
+3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Chaque lettre apparaît dans son carré coloré, directement dans le message Discord. Le clavier reste visible sous la grille pendant la partie et affiche le meilleur état de chaque lettre. **Partager la grille** publie les sept lignes dans le salon, avec les lignes inutilisées en sombre et les lettres masquées.
 
 Les solutions et les propositions acceptent les pluriels, les féminins et les verbes à l’infinitif. Les formes uniquement conjuguées, les noms propres, les sigles et les abréviations sont exclus. Un mot comme `PORTE` reste valable grâce à son usage comme nom commun. `ECOLE` et `ÉCOLE` sont équivalents à la saisie. La grille affiche la graphie de la solution après une victoire. Les solutions sont tirées parmi tous les niveaux de difficulté.
 

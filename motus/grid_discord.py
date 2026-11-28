@@ -15,33 +15,28 @@ _LEGEND = "-# 🟩 Bien placée · 🟨 Ailleurs · ◾ Absente"
 
 def game_card(
     title: str, description: str = "", *, grid: str | tuple[str, ...] | None = None,
-    footer: str = "", won: bool = False,
+    keyboard: str | None = None, footer: str = "", won: bool = False,
 ) -> discord.ui.Container:
     accent = 0x2D9069 if won else 0x5865F2
     header = f"### {title}\n{description}" if description else f"### {title}"
     card = discord.ui.Container(discord.ui.TextDisplay(header), accent_colour=accent)
     if isinstance(grid, tuple):
         for line in grid:
-            card.add_item(discord.ui.TextDisplay(line))
+            heading = "#" if len(line.split()) <= _MOBILE_COLUMNS else "###"
+            card.add_item(discord.ui.TextDisplay(f"{heading} {line}"))
     elif grid is not None:
         card.add_item(discord.ui.Separator())
         card.add_item(discord.ui.TextDisplay(f"{grid}\n{_LEGEND}"))
+    if keyboard is not None:
+        card.add_item(discord.ui.Separator(visible=False))
+        card.add_item(discord.ui.TextDisplay(f"-# Clavier\n{keyboard}"))
     if footer:
         card.add_item(discord.ui.TextDisplay(f"-# {footer}"))
     return card
 
 
 class GameView(discord.ui.LayoutView):
-    def add_card(self, card: discord.ui.Container, *, keyboard: str | None = None) -> None:
-        if keyboard is not None:
-            button = discord.ui.Button(label="Clavier")
-
-            async def show_keyboard(interaction: discord.Interaction) -> None:
-                await interaction.response.send_message(f"**Clavier**\n{keyboard}", ephemeral=True)
-
-            button.callback = show_keyboard
-            row = self.children[0]
-            row.add_item(button)
+    def add_card(self, card: discord.ui.Container) -> None:
         for item in self.children:
             self.remove_item(item)
             card.add_item(item)
@@ -112,13 +107,26 @@ def _emoji_rows(
 
 
 def keyboard_text(
-    attempts: tuple[Attempt, ...], rules: GameRules, best: Mapping[str, Tile] | None = None,
+    attempts: tuple[Attempt, ...], rules: GameRules, best: Mapping[str, Tile] | None = None, *,
+    emojis: GridTiles | None = None,
 ) -> str:
     if best is None:
         best = best_letter_tiles(attempts, ignore_accents=rules.ignore_accents)
     extras = "".join(sorted(best.keys() - set("".join(_KEY_ROWS))))
+    rows = (*_KEY_ROWS, *(extras[index:index + 10] for index in range(0, len(extras), 10)))
+    if emojis is not None:
+        emoji_rows = [
+            [emojis.get(STATES[best[letter]] if letter in best else "key", letter) for letter in row]
+            for row in rows
+        ]
+        if all(key is not None for row in emoji_rows for key in row):
+            keyboard = "\n".join("".join(key for key in row if key is not None) for row in emoji_rows)
+            # Laisse la place aux sept rangées et à l’en-tête, même dans une partie à dix lettres.
+            grid_budget = 7 * (45 * rules.word_length + 2)
+            if len(keyboard) + grid_budget + 256 <= 4000:
+                return keyboard
     lines = []
-    for row in (*_KEY_ROWS, extras):
+    for row in rows:
         for offset in range(0, len(row), _MOBILE_COLUMNS):
             keys = []
             for letter in row[offset:offset + _MOBILE_COLUMNS]:

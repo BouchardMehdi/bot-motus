@@ -7,7 +7,6 @@ import pytest
 from motus.daily import DailyBoard, DailyGameError, DailyService
 from motus.game import DAILY_RULES, Game, GameStatus, InvalidWordError, Tile, best_letter_tiles
 from motus.daily_discord import DailyView, GuessModal, board_card, daily_command, share_text
-from motus.grid_discord import keyboard_text
 from motus.grid_tiles import STATES, GridTiles, tile_name
 
 
@@ -30,7 +29,7 @@ def interaction_for(user_id):
 def test_board_shows_seven_rows_and_best_color_for_each_letter():
     board = make_board(["MEMES", "TABLE"])
     card = board_card(board)
-    header, grid = (item.content for item in card.children if isinstance(item, discord.ui.TextDisplay))
+    header, grid, keys = (item.content for item in card.children if isinstance(item, discord.ui.TextDisplay))
     keyboard = best_letter_tiles(board.attempts, ignore_accents=True)
     assert keyboard["M"] is Tile.CORRECT
     assert keyboard["E"] is Tile.CORRECT
@@ -38,7 +37,7 @@ def test_board_shows_seven_rows_and_best_color_for_each_letter():
     assert "5 restants" in header
     assert "`🟨 M`" in grid
     assert len(grid.splitlines()[:-1]) == 7
-    assert "`🟩 M`" in keyboard_text(board.attempts, board.rules)
+    assert "`🟩 M`" in keys
 
 
 def test_share_contains_only_colored_tiles_and_result():
@@ -64,7 +63,7 @@ async def test_slash_command_creates_private_grid_for_invoking_player():
     view = response["view"]
     assert view.has_components_v2()
     assert response["attachments"] == []
-    assert [item.label for item in view.walk_children() if isinstance(item, discord.ui.Button)] == ["Proposer un mot", "Clavier"]
+    assert [item.label for item in view.walk_children() if isinstance(item, discord.ui.Button)] == ["Proposer un mot"]
     assert view.owner_id == 123
     assert not view.guess.disabled
     assert view.share.disabled
@@ -107,6 +106,8 @@ async def test_modal_handles_invalid_word_before_updating_same_grid():
     assert updated.board.status is GameStatus.WON
     assert updated.guess.disabled
     assert not updated.share.disabled
+    assert all("Clavier" not in item.content for item in updated.walk_children()
+               if isinstance(item, discord.ui.TextDisplay))
 
 
 @pytest.mark.asyncio
@@ -132,7 +133,8 @@ async def test_completed_grid_shares_publicly_once_from_same_view(custom):
     assert title.endswith("4/7")
     assert "POMME" not in "\n".join(texts)
     if custom:
-        rows = texts
+        assert all(line.startswith("# ") for line in texts)
+        rows = [line.removeprefix("# ") for line in texts]
         correct, spare = emojis.get("placed"), emojis.get("spare")
     else:
         rows = texts[0].splitlines()[:-1]
@@ -143,21 +145,19 @@ async def test_completed_grid_shares_publicly_once_from_same_view(custom):
 
 
 @pytest.mark.asyncio
-async def test_private_grid_uses_a_colored_emoji_per_letter_and_keeps_keyboard_in_a_button():
+async def test_private_grid_uses_large_tile_rows_and_shows_azerty_keyboard_below():
     board = make_board(["MEMES"])
-    names = [tile_name(STATES[tile], letter) for tile, letter in zip(board.attempts[0].tiles, "MEMES", strict=True)]
-    names.append(tile_name("open"))
+    word_tiles = [tile_name(STATES[tile], letter) for tile, letter in zip(board.attempts[0].tiles, "MEMES", strict=True)]
+    best = best_letter_tiles(board.attempts, ignore_accents=True)
+    keyboard_rows = ("AZERTYUIOP", "QSDFGHJKLM", "WXCVBNŒÆ")
+    keyboard_tiles = [[tile_name(STATES[best[letter]] if letter in best else "key", letter) for letter in row]
+                      for row in keyboard_rows]
+    names = [*word_tiles, tile_name("open"), *(name for row in keyboard_tiles for name in row)]
     emojis = [discord.PartialEmoji(name=name, id=index) for index, name in enumerate(dict.fromkeys(names), 1)]
     view = DailyView(Mock(spec=DailyService), board, 123, GridTiles(emojis))
-    _, *rows = (item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay))
+    _, *rows, keyboard = (item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay))
     assert len(rows) == 7
     by_name = {emoji.name: str(emoji) for emoji in emojis}
-    assert rows[0] == " ".join(by_name[name] for name in names[:-1])
-    assert rows[1] == " ".join([by_name[tile_name("open")]] * 5)
-
-    keyboard = next(item for item in view.walk_children() if isinstance(item, discord.ui.Button) and item.label == "Clavier")
-    interaction = interaction_for(123)
-    await keyboard.callback(interaction)
-    interaction.response.send_message.assert_awaited_once()
-    assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True
-    assert "`🟩 M`" in interaction.response.send_message.await_args.args[0]
+    assert rows[0] == "# " + " ".join(by_name[name] for name in word_tiles)
+    assert rows[1] == "# " + " ".join([by_name[tile_name("open")]] * 5)
+    assert keyboard.splitlines() == ["-# Clavier", *("".join(by_name[name] for name in row) for row in keyboard_tiles)]

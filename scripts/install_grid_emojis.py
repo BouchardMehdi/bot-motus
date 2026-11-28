@@ -28,8 +28,8 @@ def tile_png(state: str, letter: str, font: ImageFont.FreeTypeFont) -> bytes:
 
 async def install(token: str) -> None:
     font = ImageFont.truetype(_FONT, 82)
-    assets = [(state, "") for state in PALETTES]
-    assets.extend((state, letter) for letter in LETTERS for state in STATES.values())
+    assets = [(state, "") for state in PALETTES if state != "key"]
+    assets.extend((state, letter) for letter in LETTERS for state in (*STATES.values(), "key"))
     async with discord.Client(intents=discord.Intents.none()) as client:
         await client.login(token)
         installed = {emoji.name for emoji in await client.fetch_application_emojis()}

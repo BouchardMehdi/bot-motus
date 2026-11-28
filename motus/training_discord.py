@@ -42,6 +42,7 @@ def training_card(board: TrainingBoard, emojis: GridTiles | None = None) -> disc
         title, description, grid=attempt_text(
             board.attempts, rules, row_count=row_count, first=first, active=board.status is GameStatus.IN_PROGRESS, emojis=emojis,
         ),
+        keyboard=keyboard_text(board.attempts, rules, board.keyboard, emojis=emojis) if board.status is GameStatus.IN_PROGRESS else None,
         won=board.status is GameStatus.WON,
         footer=f"Page {board.page + 1}/{board.last_page + 1} · Essais {first} à {first + len(board.attempts) - 1}" if board.last_page else "",
     )
@@ -67,8 +68,7 @@ class TrainingView(GameView):
                 self.actions.remove_item(button)
         if board.last_page == 0 or board.protected:
             self.remove_item(self.navigation)
-        keyboard = keyboard_text(board.attempts, board.options.rules, board.keyboard) if not self.guess.disabled else None
-        self.add_card(training_card(board, emojis), keyboard=keyboard)
+        self.add_card(training_card(board, emojis))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner_id)
