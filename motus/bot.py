@@ -1,4 +1,5 @@
 import logging
+from datetime import UTC, datetime
 
 import discord
 from aiosqlite import OperationalError
@@ -53,6 +54,15 @@ class MotusBot(discord.Client):
         logger.info("Motus est connecté à Discord.")
         if not self._duel_updates.is_running():
             self._duel_updates.start()
+        if not self._daily_announcements.is_running():
+            self._daily_announcements.start()
+
+    @tasks.loop(minutes=1)
+    async def _daily_announcements(self) -> None:
+        try:
+            await self.panel_ui.sync_daily_announcements(datetime.now(UTC))
+        except OperationalError:
+            logger.exception("Impossible de synchroniser les annonces du mot du jour avec SQLite.")
 
     @tasks.loop(seconds=3)
     async def _duel_updates(self) -> None:
@@ -65,4 +75,5 @@ class MotusBot(discord.Client):
 
     async def close(self) -> None:
         self._duel_updates.cancel()
+        self._daily_announcements.cancel()
         await super().close()

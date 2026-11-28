@@ -51,6 +51,8 @@ Lorsque les journaux indiquent que Motus est connecté, essayer `/motus` sur le 
 
 Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la partie du jour au moment du clic. **Entraînement** reprend une partie en cours ou propose de choisir ses réglages. **Duel** permet de créer un salon, de rejoindre un salon visible et de retrouver ses duels actifs. Les commandes restent disponibles comme raccourcis, dont `/aide` et `/regles`.
 
+À minuit, heure de Paris, Motus publie dans le même salon un nouveau message avec le bouton **Mot du jour**. Le panneau principal reste épinglé. Si le bot était arrêté, il publie uniquement l’annonce du jour en cours à sa reconnexion, si elle manque. Les panneaux déjà publiés bénéficient automatiquement de cette mise à jour.
+
 ## Jouer au mot du jour
 
 1. Lancer `/motus` dans un salon. La grille est visible uniquement par la personne qui joue.

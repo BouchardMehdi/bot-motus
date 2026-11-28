@@ -2,13 +2,14 @@
 
 import asyncio
 import logging
+from datetime import datetime
 from re import Match
 
 import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
-from .daily import DailyService
+from .daily import PARIS, DailyService
 from .daily_discord import check_owner, open_daily
 from .duel_discord import DuelDiscord
 from .profile import ProfileService
@@ -117,18 +118,53 @@ class PanelDiscord:
 
         embed = discord.Embed(title="Motus", description="Choisis un mode pour jouer, ou consulte tes résultats.")
         target = self.client.get_partial_messageable(channel)
+        today = datetime.now(PARIS).date().isoformat()
         message = await target.send(embed=embed, view=game_panel(), allowed_mentions=discord.AllowedMentions.none())
         try:
             async with database.transaction() as connection:
                 await connection.execute(
-                    """INSERT INTO motus_panels (guild_id, channel_id, message_id) VALUES (?, ?, ?)
-                    ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, message_id = excluded.message_id""",
-                    (str(guild), str(channel), str(message.id)),
+                    """INSERT INTO motus_panels (guild_id, channel_id, message_id, last_daily_date) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id,
+                        message_id = excluded.message_id, last_daily_date = excluded.last_daily_date""",
+                    (str(guild), str(channel), str(message.id), today),
                 )
         except OperationalError:
             await message.delete()
             raise
         return channel, message.id, True
+
+    async def sync_daily_announcements(self, now: datetime) -> None:
+        day = now.astimezone(PARIS).date()
+        today = day.isoformat()
+        database = self.daily.database
+        async with self._publish_lock:
+            async with database.connect() as connection:
+                panels = await connection.execute_fetchall(
+                    """SELECT guild_id, channel_id FROM motus_panels
+                    WHERE last_daily_date IS NULL OR last_daily_date < ?""",
+                    (today,),
+                )
+            for panel in panels:
+                channel_id = int(panel["channel_id"])
+                view = discord.ui.View(timeout=None)
+                view.add_item(MotusPanelButton("daily"))
+                embed = discord.Embed(
+                    title=f"Mot du jour · {day:%d/%m/%Y}",
+                    description="Un nouveau mot est disponible ! Clique pour ouvrir ta grille et jouer.",
+                )
+                try:
+                    await self.client.get_partial_messageable(channel_id).send(
+                        embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none(),
+                        nonce=f"q{channel_id:x}:{day.toordinal():x}",
+                    )
+                except discord.HTTPException as error:
+                    logger.warning("Impossible de publier le mot du jour dans le salon %s (%s).", channel_id, error.status)
+                    continue
+                async with database.transaction() as connection:
+                    await connection.execute(
+                        "UPDATE motus_panels SET last_daily_date = ? WHERE guild_id = ?",
+                        (today, panel["guild_id"]),
+                    )
 
 
 class ConsultView(discord.ui.View):

@@ -1,11 +1,11 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
 
-from motus.daily import DailyBoard, DailyService
+from motus.daily import PARIS, DailyBoard, DailyService
 from motus.database import Database
 from motus.duel_discord import DuelDiscord
 from motus.game import DAILY_RULES, GameRules, GameStatus
@@ -87,6 +87,61 @@ async def test_publisher_requires_permission_and_reuses_existing_panel(tmp_path)
     channel.fetch_message.assert_awaited_once_with(20)
     link = admin.edit_original_response.await_args.kwargs["view"].children[0]
     assert link.url == "https://discord.com/channels/10/9/20"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("midnight", [datetime(2026, 3, 29, 22, tzinfo=UTC), datetime(2026, 10, 25, 23, tzinfo=UTC)])
+async def test_daily_announcement_changes_at_paris_midnight_and_is_sent_once(tmp_path, midnight):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    before_midnight = midnight - timedelta(seconds=1)
+    previous_day = before_midnight.astimezone(PARIS).date().isoformat()
+    async with database.transaction() as connection:
+        await connection.execute("INSERT INTO motus_panels VALUES ('10', '9', '20', ?)", (previous_day,))
+
+    ui = make_panel(database)
+    send = AsyncMock()
+    ui.client.get_partial_messageable.return_value.send = send
+
+    await ui.sync_daily_announcements(before_midnight)
+    send.assert_not_called()
+    await ui.sync_daily_announcements(midnight)
+
+    ui.client.get_partial_messageable.assert_called_once_with(9)
+    send.assert_awaited_once()
+    announcement = send.await_args.kwargs
+    assert announcement["embed"].title == f"Mot du jour · {midnight.astimezone(PARIS):%d/%m/%Y}"
+    assert announcement["view"].is_persistent()
+    assert [item.custom_id for item in announcement["view"].children] == ["motus:panel:daily"]
+
+    restarted = make_panel(database)
+    await restarted.sync_daily_announcements(midnight + timedelta(hours=8))
+    restarted.client.get_partial_messageable.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_daily_announcement_catches_up_after_downtime_and_retries_a_failed_send(tmp_path):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    async with database.transaction() as connection:
+        await connection.execute("INSERT INTO motus_panels VALUES ('10', '9', '20', NULL)")
+        await connection.execute("INSERT INTO motus_panels VALUES ('11', '8', '21', '2026-11-24')")
+    ui = make_panel(database)
+    unavailable = discord.HTTPException(SimpleNamespace(status=503, reason="Indisponible"), "")
+    first_channel = AsyncMock(side_effect=[unavailable, None])
+    other_channel = AsyncMock()
+    ui.client.get_partial_messageable.side_effect = lambda channel: SimpleNamespace(
+        send={9: first_channel, 8: other_channel}[channel],
+    )
+    now = datetime(2026, 11, 28, 15, tzinfo=UTC)
+
+    await ui.sync_daily_announcements(now)
+    await ui.sync_daily_announcements(now + timedelta(minutes=1))
+
+    assert first_channel.await_count == 2
+    assert first_channel.await_args_list[0].kwargs["nonce"] == first_channel.await_args_list[1].kwargs["nonce"]
+    other_channel.assert_awaited_once()
+    assert other_channel.await_args.kwargs["embed"].title == "Mot du jour · 28/11/2026"
 
 
 @pytest.mark.asyncio
