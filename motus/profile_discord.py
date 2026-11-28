@@ -6,6 +6,7 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
+from .daily_discord import check_owner
 from .duel import DuelService, DuelStats
 from .duel_discord import options_text
 from .profile import ProfileService, ProfileStats
@@ -77,25 +78,52 @@ def _add_duel_fields(embed: discord.Embed, stats: DuelStats) -> None:
         embed.add_field(name="Temps des configurations récentes", value="\n\n".join(groups), inline=False)
 
 
+async def show_profile(
+    interaction: discord.Interaction, service: ProfileService, training: TrainingService, duels: DuelService,
+    *, player: discord.Member | discord.User | None = None, selector: bool = False,
+) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    player = player if player is not None else interaction.user
+    try:
+        stats = await service.get(player.id)
+        training_stats = await training.stats(player.id)
+        duel_stats = await duels.stats(player.id)
+    except OperationalError:
+        logger.exception("Lecture SQLite impossible pour le profil.")
+        await interaction.edit_original_response(content="Le profil est momentanément indisponible. Réessaie dans un instant.")
+    else:
+        embed = profile_embed(player, stats)
+        embed.add_field(name="Entraînement", value=_training_summary(training_stats.all_games), inline=False)
+        embed.add_field(name="Dont entraînements à essais illimités", value=_training_summary(training_stats.unlimited), inline=False)
+        _add_duel_fields(embed, duel_stats)
+        if selector:
+            view = ProfileView(interaction.user.id, service, training, duels)
+            await interaction.edit_original_response(embed=embed, view=view)
+        else:
+            await interaction.edit_original_response(embed=embed)
+
+
+class ProfileView(discord.ui.View):
+    def __init__(self, owner: int, service: ProfileService, training: TrainingService, duels: DuelService) -> None:
+        super().__init__(timeout=900)
+        self.owner = owner
+        menu = discord.ui.UserSelect(placeholder="Consulter le profil d’un autre joueur")
+
+        async def select(interaction: discord.Interaction) -> None:
+            await show_profile(interaction, service, training, duels, player=menu.values[0], selector=True)
+
+        menu.callback = select
+        self.add_item(menu)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_owner(interaction, self.owner)
+
+
 def profile_command(service: ProfileService, training: TrainingService, duels: DuelService) -> app_commands.Command:
     @app_commands.command(name="profil", description="Consulte les statistiques du quotidien, de l’entraînement et des duels.")
     @app_commands.guild_only()
     @app_commands.describe(joueur="Consulter le profil d’un autre membre du serveur.")
     async def profil(interaction: discord.Interaction, joueur: discord.Member | None = None) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        player = joueur if joueur is not None else interaction.user
-        try:
-            stats = await service.get(player.id)
-            training_stats = await training.stats(player.id)
-            duel_stats = await duels.stats(player.id)
-        except OperationalError:
-            logger.exception("Lecture SQLite impossible pour le profil.")
-            await interaction.edit_original_response(content="Le profil est momentanément indisponible. Réessaie dans un instant.")
-        else:
-            embed = profile_embed(player, stats)
-            embed.add_field(name="Entraînement", value=_training_summary(training_stats.all_games), inline=False)
-            embed.add_field(name="Dont entraînements à essais illimités", value=_training_summary(training_stats.unlimited), inline=False)
-            _add_duel_fields(embed, duel_stats)
-            await interaction.edit_original_response(embed=embed)
+        await show_profile(interaction, service, training, duels, player=joueur)
 
     return profil

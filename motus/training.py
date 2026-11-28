@@ -118,6 +118,11 @@ class TrainingService:
                 return await self._board(connection, active, now)
             return await self._create(connection, user_id, options or TrainingOptions(), now)
 
+    async def resume(self, user_id: int) -> TrainingBoard | None:
+        async with self._database.transaction() as connection:
+            row = await self._active(connection, user_id)
+            return await self._board(connection, row, self._clock().astimezone(UTC)) if row is not None else None
+
     async def board(self, user_id: int, number: int, *, page: int = 0) -> TrainingBoard:
         async with self._database.transaction() as connection:
             now = self._clock().astimezone(UTC)

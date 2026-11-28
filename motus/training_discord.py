@@ -126,6 +126,109 @@ async def _edit_board(interaction: discord.Interaction, service: TrainingService
     await interaction.edit_original_response(embed=training_embed(board), view=TrainingView(service, board, interaction.user.id))
 
 
+async def _open_training(
+    interaction: discord.Interaction, service: TrainingService, options: TrainingOptions | None = None,
+) -> None:
+    try:
+        board = await service.open(interaction.user.id, options)
+    except TrainingError as error:
+        await interaction.edit_original_response(content=str(error))
+    except OperationalError:
+        logger.exception("Lecture SQLite impossible à l’ouverture de l’entraînement.")
+        await interaction.edit_original_response(content=_DATABASE_ERROR)
+    else:
+        await _edit_board(interaction, service, board)
+
+
+async def training_menu(interaction: discord.Interaction, service: TrainingService) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        board = await service.resume(interaction.user.id)
+    except OperationalError:
+        logger.exception("Lecture SQLite impossible à la reprise de l’entraînement.")
+        await interaction.edit_original_response(content=_DATABASE_ERROR)
+        return
+    if board is not None:
+        await _edit_board(interaction, service, board)
+    else:
+        await interaction.edit_original_response(
+            content="**Entraînement** · Joue avec 5 lettres et 7 essais ou choisis tes réglages.",
+            view=TrainingSetupView(service, interaction.user.id),
+        )
+
+
+class TrainingSetupView(discord.ui.View):
+    def __init__(self, service: TrainingService, owner: int) -> None:
+        super().__init__(timeout=900)
+        self.service = service
+        self.owner = owner
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_owner(interaction, self.owner)
+
+    @discord.ui.button(label="Jouer", style=discord.ButtonStyle.primary)
+    async def start(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await _open_training(interaction, self.service)
+
+    @discord.ui.button(label="Personnaliser")
+    async def customize(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(TrainingSetupModal(self.service, self.owner))
+
+
+class _ModalSelect(discord.ui.Select):
+    def to_component_dict(self) -> dict:
+        payload = super().to_component_dict()
+        payload.pop("disabled", None)
+        return payload
+
+
+class TrainingSetupModal(discord.ui.Modal):
+    def __init__(self, service: TrainingService, owner: int) -> None:
+        super().__init__(title="Nouvel entraînement", timeout=900)
+        self.service = service
+        self.owner = owner
+        self.length = discord.ui.TextInput(default="5", max_length=2)
+        self.limit = discord.ui.TextInput(default="7", max_length=2)
+        self.difficulty = _ModalSelect(options=[
+            discord.SelectOption(label=label, value=difficulty.value, default=difficulty is Difficulty.ALL)
+            for difficulty, label in _DIFFICULTY.items()
+        ])
+        self.traits = _ModalSelect(min_values=0, max_values=5, required=False, options=[
+            discord.SelectOption(label=label, value=value, default=default)
+            for label, value, default in (
+                ("Conjugaisons", "conjugated", False), ("Pluriels", "plurals", True),
+                ("Formes féminines", "feminines", True), ("Noms propres", "proper", False),
+                ("Accents stricts", "accents", False),
+            )
+        ])
+        self.add_item(discord.ui.Label(text="Nombre de lettres (4 à 10)", component=self.length))
+        self.add_item(discord.ui.Label(text="Nombre d’essais (0 pour illimités)", component=self.limit))
+        self.add_item(discord.ui.Label(text="Difficulté", component=self.difficulty))
+        self.add_item(discord.ui.Label(text="Formes autorisées et accents", component=self.traits))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_owner(interaction, self.owner)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            length = int(self.length.value)
+            limit = int(self.limit.value)
+            if not MIN_LETTERS <= length <= MAX_LETTERS or not 0 <= limit <= MAX_ATTEMPTS:
+                raise ValueError
+            difficulty = Difficulty(next(iter(self.difficulty.values), Difficulty.ALL))
+        except ValueError:
+            await interaction.edit_original_response(content="Choisis 4 à 10 lettres et 0 à 30 essais (0 pour illimités).")
+            return
+        traits = set(self.traits.values)
+        options = TrainingOptions(
+            GameRules(length, limit or None, "accents" not in traits), difficulty,
+            "conjugated" in traits, "plurals" in traits, "feminines" in traits, "proper" in traits,
+        )
+        await _open_training(interaction, self.service, options)
+
+
 def training_command(service: TrainingService) -> app_commands.Command:
     @app_commands.command(name="entrainement", description="Lance ou reprends un entraînement solo.")
     @app_commands.guild_only()
@@ -146,24 +249,17 @@ def training_command(service: TrainingService) -> app_commands.Command:
         noms_propres: bool | None = None, accents_stricts: bool | None = None,
     ) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            if illimite and essais is not None:
-                raise TrainingError("Choisis un nombre d’essais ou l’option illimitée.")
-            options = None
-            values = (lettres, essais, illimite, difficulte, conjugaisons, pluriels, feminins, noms_propres, accents_stricts)
-            if any(value is not None for value in values):
-                rules = GameRules(lettres or 5, None if illimite else (essais or 7), not accents_stricts)
-                options = TrainingOptions(
-                    rules, Difficulty(difficulte or Difficulty.ALL), bool(conjugaisons), pluriels is not False,
-                    feminins is not False, bool(noms_propres),
-                )
-            board = await service.open(interaction.user.id, options)
-        except TrainingError as error:
-            await interaction.edit_original_response(content=str(error))
-        except OperationalError:
-            logger.exception("Lecture SQLite impossible à l’ouverture de l’entraînement.")
-            await interaction.edit_original_response(content=_DATABASE_ERROR)
-        else:
-            await _edit_board(interaction, service, board)
+        if illimite and essais is not None:
+            await interaction.edit_original_response(content="Choisis un nombre d’essais ou l’option illimitée.")
+            return
+        options = None
+        values = (lettres, essais, illimite, difficulte, conjugaisons, pluriels, feminins, noms_propres, accents_stricts)
+        if any(value is not None for value in values):
+            rules = GameRules(lettres or 5, None if illimite else (essais or 7), not accents_stricts)
+            options = TrainingOptions(
+                rules, Difficulty(difficulte or Difficulty.ALL), bool(conjugaisons), pluriels is not False,
+                feminins is not False, bool(noms_propres),
+            )
+        await _open_training(interaction, service, options)
 
     return entrainement

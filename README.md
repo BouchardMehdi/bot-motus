@@ -43,6 +43,14 @@ docker compose logs -f bot
 
 Lorsque les journaux indiquent que Motus est connecté, essayer `/motus` sur le serveur. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
 
+## Installer le panneau de jeu
+
+1. Dans un salon comme `#motus`, lancer `/aide` avec la permission **Gérer le serveur**. Motus doit pouvoir voir le salon, envoyer des messages, intégrer des liens et lire l’historique.
+2. Cliquer sur **Publier le panneau**, puis épingler le message public. Il y a un panneau par serveur. Si le message est supprimé, un administrateur peut le republier depuis `/aide`.
+3. Les joueurs cliquent sur **Mot du jour**, **Entraînement** ou **Duel**. Les grilles restent privées. **Consulter** donne accès aux profils, aux résultats, à l’historique et aux règles.
+
+Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la partie du jour au moment du clic. **Entraînement** reprend une partie en cours ou propose de choisir ses réglages. **Duel** permet de créer un salon, de rejoindre un salon visible et de retrouver ses duels actifs. Les commandes restent disponibles comme raccourcis, dont `/aide` et `/regles`.
+
 ## Jouer au mot du jour
 
 1. Lancer `/motus` dans un salon. La grille est visible uniquement par la personne qui joue.
