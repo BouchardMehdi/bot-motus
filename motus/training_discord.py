@@ -9,7 +9,7 @@ from discord import app_commands
 
 from .daily_discord import check_owner
 from .game import GameRules, GameStatus, InvalidWordError
-from .grid_discord import attempt_file
+from .grid_discord import GameView, attempt_text, game_card, keyboard_text
 from .training import (
     MAX_ATTEMPTS, MAX_LETTERS, MIN_LETTERS, PAGE_SIZE, Difficulty, TrainingBoard, TrainingError, TrainingOptions,
     TrainingService,
@@ -24,27 +24,32 @@ _DIFFICULTY = {Difficulty.ALL: "Tous niveaux", Difficulty.COMMON: "Courants", Di
 _DATABASE_ERROR = "L’entraînement est momentanément indisponible. Réessaie dans un instant."
 
 
-def training_embed(board: TrainingBoard) -> discord.Embed:
+def training_card(board: TrainingBoard) -> discord.ui.Container:
     rules = board.options.rules
     limit = rules.max_attempts
     progress = f"{board.count} essais · Illimités" if limit is None else f"{board.count}/{limit} essais"
     accents = "stricts" if not rules.ignore_accents else "ignorés"
-    embed = discord.Embed(
-        title=f"Entraînement #{board.number}",
-        description=(f"**{_STATUS[board.status]}** · {progress}\n"
-                     f"{rules.word_length} lettres · {_DIFFICULTY[board.options.difficulty]} · Accents {accents}"),
-        color=discord.Color.green() if board.status is GameStatus.WON else discord.Color.dark_grey(),
-    )
+    title = f"Entraînement #{board.number}"
+    description = (f"**{_STATUS[board.status]}** · {progress}\n"
+                   f"-# {rules.word_length} lettres · {_DIFFICULTY[board.options.difficulty]} · Accents {accents}")
     if board.protected:
-        embed.add_field(name="Grille", value="Grille momentanément indisponible.", inline=False)
-        return embed
+        return game_card(title, f"{description}\nGrille momentanément indisponible.")
 
-    if board.last_page:
-        embed.set_footer(text=f"Page {board.page + 1}/{board.last_page + 1} · Essais les plus récents en page 1")
-    return embed
+    row_count = len(board.attempts) if board.page else min(PAGE_SIZE, limit or PAGE_SIZE)
+    first = board.count - board.page * PAGE_SIZE - len(board.attempts) + 1
+    return game_card(
+        title, description, grid=attempt_text(
+            board.attempts, rules, row_count=row_count, first=first, active=board.status is GameStatus.IN_PROGRESS,
+        ),
+        keyboard=keyboard_text(board.attempts, rules, board.keyboard), won=board.status is GameStatus.WON,
+        footer=f"Page {board.page + 1}/{board.last_page + 1}" if board.last_page else "",
+    )
 
 
-class TrainingView(discord.ui.View):
+class TrainingView(GameView):
+    actions = discord.ui.ActionRow()
+    navigation = discord.ui.ActionRow()
+
     def __init__(self, service: TrainingService, board: TrainingBoard, owner_id: int) -> None:
         super().__init__(timeout=900)
         self.service = service
@@ -56,31 +61,37 @@ class TrainingView(discord.ui.View):
         self.replay.disabled = active
         self.older.disabled = board.page == board.last_page or board.protected
         self.newer.disabled = board.page == 0 or board.protected
+        for button in (self.guess, self.abandon, self.replay):
+            if button.disabled:
+                self.actions.remove_item(button)
+        if board.last_page == 0 or board.protected:
+            self.remove_item(self.navigation)
+        self.add_card(training_card(board))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner_id)
 
-    @discord.ui.button(label="Proposer un mot", style=discord.ButtonStyle.primary, row=0)
+    @actions.button(label="Proposer un mot", style=discord.ButtonStyle.primary)
     async def guess(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.send_modal(TrainingModal(self))
 
-    @discord.ui.button(label="Abandonner", style=discord.ButtonStyle.secondary, row=0)
+    @actions.button(label="Abandonner")
     async def abandon(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.update(interaction, lambda: self.service.abandon(
             interaction.user.id, self.board.number, attempts_seen=self.board.count,
         ))
 
-    @discord.ui.button(label="Rejouer", style=discord.ButtonStyle.success, row=0)
+    @actions.button(label="Rejouer", style=discord.ButtonStyle.success)
     async def replay(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.update(interaction, lambda: self.service.replay(interaction.user.id, self.board.number))
 
-    @discord.ui.button(label="Essais précédents", row=1)
+    @navigation.button(label="Essais précédents")
     async def older(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.update(interaction, lambda: self.service.board(
             interaction.user.id, self.board.number, page=self.board.page + 1,
         ))
 
-    @discord.ui.button(label="Essais plus récents", row=1)
+    @navigation.button(label="Essais récents")
     async def newer(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.update(interaction, lambda: self.service.board(
             interaction.user.id, self.board.number, page=self.board.page - 1,
@@ -120,17 +131,9 @@ class TrainingModal(discord.ui.Modal):
 
 
 async def _edit_board(interaction: discord.Interaction, service: TrainingService, board: TrainingBoard) -> None:
-    embed = training_embed(board)
-    attachments = []
-    if not board.protected:
-        rules = board.options.rules
-        row_count = len(board.attempts) if board.page else min(PAGE_SIZE, rules.max_attempts or PAGE_SIZE)
-        first = board.count - board.page * PAGE_SIZE - len(board.attempts) + 1
-        attachments.append(attempt_file(
-            embed, board.attempts, rules, row_count=row_count, first=first, keyboard=board.keyboard,
-            active=board.status is GameStatus.IN_PROGRESS,
-        ))
-    await interaction.edit_original_response(embed=embed, attachments=attachments, view=TrainingView(service, board, interaction.user.id))
+    await interaction.edit_original_response(
+        content=None, embeds=[], attachments=[], view=TrainingView(service, board, interaction.user.id),
+    )
 
 
 async def _open_training(

@@ -45,7 +45,7 @@ Lorsque les journaux indiquent que Motus est connecté, essayer `/motus` sur le 
 
 ## Installer le panneau de jeu
 
-1. Dans un salon comme `#motus`, lancer `/aide` avec la permission **Gérer le serveur**. Pour jouer et partager les grilles dans ce salon, Motus doit pouvoir voir le salon, envoyer des messages, intégrer des liens, joindre des fichiers et lire l’historique.
+1. Dans un salon comme `#motus`, lancer `/aide` avec la permission **Gérer le serveur**. Motus doit pouvoir voir le salon, envoyer des messages, intégrer des liens et lire l’historique.
 2. Cliquer sur **Publier le panneau**, puis épingler le message public. Il y a un panneau par serveur. Si le message est supprimé, un administrateur peut le republier depuis `/aide`.
 3. Les joueurs cliquent sur **Mot du jour**, **Entraînement** ou **Duel**. Les grilles restent privées. **Consulter** donne accès aux profils, aux résultats, à l’historique et aux règles.
 
@@ -57,15 +57,13 @@ Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la
 
 1. Lancer `/motus` dans un salon. La grille est visible uniquement par la personne qui joue.
 2. Cliquer sur **Proposer un mot** et saisir un mot de 5 lettres. Les accents sont ignorés pour la comparaison. Un mot inconnu ne consomme aucun essai. Chaque lettre bien placée apparaît en vert, une lettre présente ailleurs en jaune et une lettre absente ou en trop en gris.
-3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Chaque lettre apparaît dans sa case et le clavier conserve sa meilleure couleur. Le bouton **Partager la grille** publie les sept lignes dans le salon, avec les lignes inutilisées en sombre. Le partage affiche uniquement les couleurs.
+3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. La grille apparaît directement dans Discord, avec des cases en texte et un clavier qui conserve le meilleur état de chaque lettre. Le bouton **Partager la grille** publie les sept lignes dans le salon, avec les lignes inutilisées en sombre. Le partage affiche uniquement les couleurs.
 
 Les solutions et les propositions acceptent les pluriels, les féminins et les verbes à l’infinitif. Les formes uniquement conjuguées, les noms propres, les sigles et les abréviations sont exclus. Un mot comme `PORTE` reste valable grâce à son usage comme nom commun. `ECOLE` et `ÉCOLE` sont équivalents à la saisie. La grille affiche la graphie de la solution après une victoire. Les solutions sont tirées parmi tous les niveaux de difficulté.
 
 Pour départager deux victoires à nombre d’essais égal, le temps de résolution correspond à la durée entre la première ouverture de la grille et la bonne réponse. Ces deux instants sont déjà enregistrés dans `daily_games` (`started_at` et `finished_at`). Rouvrir une grille ne remet pas le compteur à zéro.
 
 Le changement de journée suit minuit à Paris. Au premier accès au quotidien ou à l’entraînement de la journée, Motus réserve le mot commun à tous les serveurs et expire les anciennes parties quotidiennes inachevées. Les anciens formulaires du quotidien sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
-
-Les images des grilles utilisent Barlow Semi Condensed sous licence SIL Open Font License 1.1. [Police distribuée par Google Fonts](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/barlowsemicondensed) · [Licence](motus/fonts/OFL.txt)
 
 ## Consulter un profil
 
@@ -94,7 +92,7 @@ Le profil affiche séparément les statistiques d’entraînement et celles des 
 
 ## Jouer en duel
 
-1. Lancer `/duel creer` dans un salon où Motus peut **voir le salon**, **envoyer des messages**, **intégrer des liens**, **joindre des fichiers** et **lire l’historique des messages**. Dans un fil, Motus doit aussi pouvoir y envoyer des messages. Le créateur est inscrit d’office. Un salon sans activité expire après 15 minutes.
+1. Lancer `/duel creer` dans un salon où Motus peut **voir le salon**, **envoyer des messages**, **intégrer des liens** et **lire l’historique des messages**. Dans un fil, Motus doit aussi pouvoir y envoyer des messages. Le créateur est inscrit d’office. Un salon sans activité expire après 15 minutes.
 2. Les autres joueurs cliquent sur **Rejoindre**. Le créateur peut modifier les réglages dans le formulaire **Configurer**. Par défaut, le duel dure 5 minutes et accueille jusqu’à 10 joueurs. Les limites sont de 1 à 30 minutes, 2 à 20 joueurs, 4 à 10 lettres et 1 à 30 essais. Saisir `essais=0` pour choisir les essais illimités. Les difficultés et les filtres du lexique suivent les réglages de l’entraînement.
 3. Le créateur clique sur **Lancer la partie** à partir de deux joueurs et reçoit sa grille privée dans le salon. La confirmation de chaque joueur inscrit avec **Rejoindre** se transforme en grille dans ce même salon. Chaque grille est visible uniquement par son joueur. Après un redémarrage du bot ou si la réponse d’inscription a expiré, **Ouvrir ma grille** ou `/duel reprendre` avec le numéro du duel donne accès à la même partie. Le mot et le délai sont communs. `/duel abandonner` permet de quitter une partie en cours.
 4. Dès que tout le monde a terminé ou que le délai est écoulé, Motus publie un message de fin avec le mot et le classement dans le salon. Les grilles ouvertes sont clôturées et les nouvelles propositions sont refusées. Les joueurs qui ont trouvé passent en tête, classés par nombre d’essais croissant. À nombre d’essais égal, gagne le premier à avoir envoyé la bonne réponse depuis le départ commun. Pour les autres, Motus compare le meilleur essai, d’abord le nombre de lettres vertes, puis le nombre de lettres jaunes. À égalité, un joueur qui a proposé au moins un mot passe devant ceux qui n’ont rien joué, puis le nombre total d’essais départage. `/duel resultats` publie de nouveau le classement dans le salon du duel. **Voir les grilles** ouvre le détail en privé.

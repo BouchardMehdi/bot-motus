@@ -3,11 +3,10 @@ from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
-from PIL import Image
 
 from motus.daily import DailyBoard, DailyGameError, DailyService
 from motus.game import DAILY_RULES, Game, GameStatus, InvalidWordError, Tile, best_letter_tiles
-from motus.daily_discord import DailyView, GuessModal, board_embed, daily_command, share_text
+from motus.daily_discord import DailyView, GuessModal, board_card, daily_command, share_text
 
 
 def make_board(words=()):
@@ -28,12 +27,16 @@ def interaction_for(user_id):
 
 def test_board_shows_seven_rows_and_best_color_for_each_letter():
     board = make_board(["MEMES", "TABLE"])
-    embed = board_embed(board)
+    card = board_card(board)
+    header, grid, keyboard_text = (item.content for item in card.children if isinstance(item, discord.ui.TextDisplay))
     keyboard = best_letter_tiles(board.attempts, ignore_accents=True)
     assert keyboard["M"] is Tile.CORRECT
     assert keyboard["E"] is Tile.CORRECT
     assert keyboard["S"] is Tile.ABSENT
-    assert "5 restants" in embed.description
+    assert "5 restants" in header
+    assert "`🟨 M`" in grid
+    assert len(grid.splitlines()[:-1]) == 7
+    assert "`🟩 M`" in keyboard_text
 
 
 def test_share_contains_only_colored_tiles_and_result():
@@ -57,8 +60,9 @@ async def test_slash_command_creates_private_grid_for_invoking_player():
     service.open.assert_awaited_once_with(123)
     response = interaction.edit_original_response.await_args.kwargs
     view = response["view"]
-    assert response["embed"].image.url == "attachment://grille-motus.png"
-    assert response["attachments"][0].description == "Lignes 1 à 7 à jouer."
+    assert view.has_components_v2()
+    assert response["attachments"] == []
+    assert [item.label for item in view.walk_children() if isinstance(item, discord.ui.Button)] == ["Proposer un mot"]
     assert view.owner_id == 123
     assert not view.guess.disabled
     assert view.share.disabled
@@ -117,10 +121,12 @@ async def test_completed_grid_shares_publicly_once_from_same_view():
     interaction.followup.send.assert_awaited_once()
     shared = interaction.followup.send.await_args.kwargs
     assert shared["ephemeral"] is False
-    assert shared["embed"].title.endswith("4/7")
-    assert shared["embed"].image.url == f"attachment://{shared['file'].filename}"
-    assert "POMME" not in shared["file"].description
-    assert "Lignes 5 à 7 sans proposition." in shared["file"].description
-    with Image.open(shared["file"].fp) as image:
-        assert image.getpixel((90, 374)) == (33, 107, 78)
-        assert {image.getpixel((90, y)) for y in (484, 594, 704)} == {(30, 38, 51)}
+    assert "file" not in shared and "embed" not in shared
+    assert shared["view"].has_components_v2()
+    title, grid = (item.content for item in shared["view"].walk_children() if isinstance(item, discord.ui.TextDisplay))
+    assert title.endswith("4/7")
+    assert "POMME" not in grid
+    rows = grid.splitlines()[:-1]
+    assert len(rows) == 7
+    assert rows[3] == "🟩 🟩 🟩 🟩 🟩"
+    assert rows[4:] == ["⬛ ⬛ ⬛ ⬛ ⬛"] * 3

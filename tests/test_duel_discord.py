@@ -75,7 +75,9 @@ async def test_start_button_opens_the_creators_grid_directly_in_private():
     service.grid.assert_awaited_once_with(10, 1, 111)
     interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     reply = interaction.edit_original_response.await_args.kwargs
-    assert reply["embed"].title == "Grille du duel #1"
+    assert reply["view"].children[0].children[0].content.startswith("### Grille du duel #1")
+    assert reply["view"].has_components_v2()
+    assert reply["attachments"] == []
     assert not reply["view"].guess.disabled
 
 
@@ -128,7 +130,7 @@ async def test_launch_replaces_each_join_response_with_its_owners_grid_in_the_lo
     for interaction in (first, second):
         updated = interaction.edit_original_response.await_args.kwargs
         assert updated["content"] is None
-        assert updated["embed"].title == "Grille du duel #1"
+        assert updated["view"].children[0].children[0].content.startswith("### Grille du duel #1")
         assert updated["view"].owner == interaction.user.id
         assert updated["view"].grid.player.user_id == interaction.user.id
     expired.edit_original_response.assert_awaited_once()
@@ -159,7 +161,7 @@ async def test_deadline_refreshes_open_grids_and_old_button_cannot_open_guess_mo
 
     ended = original.edit_original_response.await_args.kwargs
     assert ended["view"].guess.disabled
-    assert "Temps écoulé" in ended["embed"].description
+    assert "Temps écoulé" in ended["view"].children[0].children[0].content
     reply = interaction_for(111)
     await old_view.guess.callback(reply)
     reply.response.send_modal.assert_not_called()

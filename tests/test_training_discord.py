@@ -66,9 +66,13 @@ async def test_unlimited_history_keeps_global_attempt_numbers():
 
     await training_command(service).callback(interaction)
     reply = interaction.edit_original_response.await_args.kwargs
-    assert reply["attachments"][0].description.startswith("Essai 6 TABLE")
-    assert "Illimités" in reply["embed"].description
+    assert reply["attachments"] == []
+    assert reply["view"].has_components_v2()
+    texts = [item.content for item in reply["view"].walk_children() if isinstance(item, discord.ui.TextDisplay)]
+    assert texts[1].startswith("`06` `◾ T`")
+    assert "Illimités" in texts[0]
 
     await reply["view"].older.callback(interaction)
     reply = interaction.edit_original_response.await_args.kwargs
-    assert reply["attachments"][0].description.startswith("Essai 1 TABLE")
+    texts = [item.content for item in reply["view"].walk_children() if isinstance(item, discord.ui.TextDisplay)]
+    assert texts[1].startswith("`01` `◾ T`")

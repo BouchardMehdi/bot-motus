@@ -8,7 +8,7 @@ from discord import app_commands
 
 from .daily import DailyBoard, DailyGameError, DailyService
 from .game import GameFinishedError, GameStatus, InvalidWordError
-from .grid_discord import attempt_file, grid_file
+from .grid_discord import GameView, attempt_text, game_card, grid_text, keyboard_text
 
 logger = logging.getLogger(__name__)
 
@@ -21,18 +21,19 @@ _STATUS = {
 _DATABASE_ERROR = "La partie est momentanément indisponible. Réessaie dans un instant."
 
 
-def board_embed(board: DailyBoard) -> discord.Embed:
+def board_card(board: DailyBoard) -> discord.ui.Container:
     limit = board.rules.max_attempts
     assert limit is not None
     used = len(board.attempts)
     status = f"Mot trouvé · {board.solution}" if board.solution else _STATUS[board.status]
     progress = f"{used}/{limit} essais"
-    if board.status is GameStatus.IN_PROGRESS:
+    active = board.status is GameStatus.IN_PROGRESS
+    if active:
         progress += f" · {limit - used} restants"
-    return discord.Embed(
-        title=f"🧩 Motus #{board.number}",
-        description=f"**{status}** · {progress}",
-        color=discord.Color.green() if board.status is GameStatus.WON else discord.Color.dark_grey(),
+    return game_card(
+        f"Motus #{board.number}", f"**{status}** · {progress}",
+        grid=attempt_text(board.attempts, board.rules, row_count=limit, active=active),
+        keyboard=keyboard_text(board.attempts, board.rules), won=board.status is GameStatus.WON,
     )
 
 
@@ -44,14 +45,8 @@ def share_text(board: DailyBoard) -> str:
 
 
 async def _edit_board(interaction: discord.Interaction, service: DailyService, board: DailyBoard) -> None:
-    limit = board.rules.max_attempts
-    assert limit is not None
-    embed = board_embed(board)
-    attachment = attempt_file(
-        embed, board.attempts, board.rules, row_count=limit, active=board.status is GameStatus.IN_PROGRESS,
-    )
     await interaction.edit_original_response(
-        embed=embed, attachments=[attachment], view=DailyView(service, board, interaction.user.id),
+        content=None, embeds=[], attachments=[], view=DailyView(service, board, interaction.user.id),
     )
 
 
@@ -62,7 +57,9 @@ async def check_owner(interaction: discord.Interaction, owner_id: int) -> bool:
     return False
 
 
-class DailyView(discord.ui.View):
+class DailyView(GameView):
+    actions = discord.ui.ActionRow()
+
     def __init__(self, service: DailyService, board: DailyBoard, owner_id: int) -> None:
         super().__init__(timeout=900)
         self.service = service
@@ -70,16 +67,21 @@ class DailyView(discord.ui.View):
         self.owner_id = owner_id
         self.guess.disabled = board.status is not GameStatus.IN_PROGRESS
         self.share.disabled = board.status not in _SHAREABLE
+        if self.guess.disabled:
+            self.actions.remove_item(self.guess)
+        if self.share.disabled:
+            self.actions.remove_item(self.share)
+        self.add_card(board_card(board))
         self._sharing = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner_id)
 
-    @discord.ui.button(label="Proposer un mot", style=discord.ButtonStyle.primary)
+    @actions.button(label="Proposer un mot", style=discord.ButtonStyle.primary)
     async def guess(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.send_modal(GuessModal(self))
 
-    @discord.ui.button(label="Partager la grille", style=discord.ButtonStyle.secondary)
+    @actions.button(label="Partager la grille", style=discord.ButtonStyle.secondary)
     async def share(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self._sharing:
             await interaction.response.send_message("Le partage de cette grille est déjà pris en compte.", ephemeral=True)
@@ -89,13 +91,14 @@ class DailyView(discord.ui.View):
         try:
             await interaction.response.send_message("Préparation de ta grille…", ephemeral=True)
             board = await self.service.open(interaction.user.id, expected_day=self.board.day)
-            embed = discord.Embed(title=share_text(board))
             limit = board.rules.max_attempts
             assert limit is not None
-            attachment = grid_file(
-                embed, tuple(attempt.tiles for attempt in board.attempts), columns=board.rules.word_length, row_count=limit,
+            grid = grid_text(
+                tuple(attempt.tiles for attempt in board.attempts), columns=board.rules.word_length, row_count=limit,
             )
-            await interaction.followup.send(embed=embed, file=attachment, ephemeral=False)
+            view = GameView()
+            view.add_card(game_card(share_text(board), grid=grid, won=board.status is GameStatus.WON))
+            await interaction.followup.send(view=view, ephemeral=False)
             published = True
         except DailyGameError as error:
             await interaction.edit_original_response(content=str(error))
@@ -104,9 +107,7 @@ class DailyView(discord.ui.View):
             await interaction.edit_original_response(content=_DATABASE_ERROR)
         except discord.HTTPException:
             if interaction.response.is_done():
-                await interaction.edit_original_response(
-                    content="Impossible de partager la grille. Vérifie que Motus peut joindre des fichiers dans ce salon.",
-                )
+                await interaction.edit_original_response(content="Impossible de partager la grille dans ce salon.")
         else:
             await interaction.edit_original_response(content="Ta grille a été partagée.")
         finally:

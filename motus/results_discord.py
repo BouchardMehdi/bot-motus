@@ -10,7 +10,7 @@ from discord import app_commands
 from .daily import PARIS
 from .daily_discord import check_owner
 from .game import GameStatus
-from .grid_discord import grid_file
+from .grid_discord import GameView, game_card, grid_text
 from .results import Result, ResultGrid, ResultsError, ResultsPage, ResultsService
 
 logger = logging.getLogger(__name__)
@@ -58,19 +58,21 @@ def page_embed(page: ResultsPage) -> discord.Embed:
     return embed
 
 
-def grid_embed(grid: ResultGrid, player_name: str) -> discord.Embed:
+def result_card(grid: ResultGrid, player_name: str) -> discord.ui.Container:
     result = grid.result
-    description = _summary(result)
+    player = discord.utils.escape_markdown(player_name)
+    description = f"**{player}** · {_summary(result)}"
     if result.status is GameStatus.WON and result.finished_at is not None:
         description += f"\nRéussite à {result.finished_at.astimezone(PARIS):%H:%M:%S} (Paris)"
     if grid.solution is not None:
         description += f"\nMot à trouver · **{grid.solution}**"
 
-    embed = discord.Embed(title=f"Motus #{result.number} · {result.day:%d/%m/%Y}", description=description)
-    embed.set_author(name=player_name)
-    if grid.words is None:
-        embed.set_footer(text="Trouve le mot du jour ou attends minuit à Paris pour voir les propositions.")
-    return embed
+    footer = "Trouve le mot du jour ou attends minuit à Paris pour voir les propositions." if grid.words is None else ""
+    return game_card(
+        f"Motus #{result.number} · {result.day:%d/%m/%Y}", description,
+        grid=grid_text(grid.tiles, columns=grid.word_length, row_count=result.limit, words=grid.words),
+        footer=footer, won=result.status is GameStatus.WON,
+    )
 
 
 class GridSelect(discord.ui.Select):
@@ -157,12 +159,10 @@ async def _show_grid(
         await interaction.edit_original_response(content=_DATABASE_ERROR)
     else:
         name = await _player_name(interaction, grid.result.player_id)
-        embed = grid_embed(grid, name)
-        attachment = grid_file(
-            embed, grid.tiles, columns=grid.word_length, row_count=grid.result.limit, words=grid.words,
-        )
+        view = GameView()
+        view.add_card(result_card(grid, name))
         await interaction.edit_original_response(
-            embed=embed, attachments=[attachment], allowed_mentions=discord.AllowedMentions.none(),
+            content=None, embeds=[], attachments=[], view=view, allowed_mentions=discord.AllowedMentions.none(),
         )
 
 

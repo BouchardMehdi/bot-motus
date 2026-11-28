@@ -7,7 +7,7 @@ import pytest
 
 from motus.game import GameStatus, Tile
 from motus.results import Result, ResultGrid, ResultsPage, ResultsService
-from motus.results_discord import GridSelect, ResultsView, grid_embed, history_command, results_command
+from motus.results_discord import GridSelect, ResultsView, history_command, result_card, results_command
 
 DAY = date(2026, 11, 27)
 ENTRY = Result(1, DAY, 456, GameStatus.WON, 1, 7, datetime(2026, 11, 27, 10, tzinfo=UTC))
@@ -25,13 +25,14 @@ def interaction_for(player_id):
 
 def test_colors_only_payload_has_no_words_and_displays_paris_time():
     grid = ResultGrid(ENTRY, ((Tile.CORRECT,) * 5,), None)
-    embed = grid_embed(grid, "Camille")
-
-    assert "POMME" not in embed.description
-    assert embed.author.name == "Camille"
-    assert "11:00:00 (Paris)" in embed.description
-    assert "minuit" in embed.footer.text
-    assert grid_embed(ResultGrid(ENTRY, grid.tiles, ("POMME",), solution="POMME"), "Camille").description.endswith("**POMME**")
+    card = result_card(grid, "Camille")
+    header, rows, footer = (item.content for item in card.children if isinstance(item, discord.ui.TextDisplay))
+    assert "POMME" not in header + rows
+    assert "Camille" in header
+    assert "11:00:00 (Paris)" in header
+    assert "minuit" in footer
+    revealed = result_card(ResultGrid(ENTRY, grid.tiles, ("POMME",), solution="POMME"), "Camille")
+    assert revealed.children[0].content.endswith("**POMME**")
 
 
 @pytest.mark.asyncio
@@ -76,9 +77,11 @@ async def test_view_checks_owner_and_loads_grid_again_for_the_viewer():
     service.result_grid.assert_awaited_once_with(123, 456, DAY)
     owner.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     reply = owner.edit_original_response.await_args.kwargs
-    assert reply["embed"].image.url == "attachment://grille-motus.png"
-    assert "Essai 1 · bien placée" in reply["attachments"][0].description
-    assert "POMME" not in reply["attachments"][0].description
+    assert reply["attachments"] == []
+    assert reply["view"].has_components_v2()
+    payload = str(reply["view"].to_components())
+    assert "🟩 🟩 🟩 🟩 🟩" in payload
+    assert "POMME" not in payload
 
 
 @pytest.mark.asyncio
@@ -96,8 +99,9 @@ async def test_history_date_opens_the_callers_grid_with_its_revealed_words():
 
     service.history_grid.assert_awaited_once_with(456, DAY)
     reply = submitted.edit_original_response.await_args.kwargs
-    assert "POMME" in reply["embed"].description
-    assert "Essai 1 POMME" in reply["attachments"][0].description
+    texts = [item.content for item in reply["view"].walk_children() if isinstance(item, discord.ui.TextDisplay)]
+    assert "POMME" in texts[0]
+    assert "`🟩 P` `🟩 O` `🟩 M` `🟩 M` `🟩 E`" in texts[1]
 
 
 @pytest.mark.asyncio
