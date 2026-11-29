@@ -28,8 +28,9 @@ def test_ranking_card_renders_four_color_only_grids_within_discord_limits():
     assert len(card.fields) == 4 and len(card) <= 6000
     for field in card.fields:
         assert field.inline and len(field.value) <= 1024
-        name, *rows, duration = field.value.splitlines()
-        assert name.startswith("<@") and duration == "*19,123456 s*"
+        above_name, name, below_name, *rows, duration = field.value.splitlines()
+        assert above_name == below_name == "\u200b"
+        assert name.startswith("<@") and duration == "*19 s*"
         assert len(rows) == 7
         assert rows[0].count("<:") == 5
         assert rows[1] == emojis.compact("placed") * 5
@@ -82,7 +83,7 @@ async def test_completed_games_publish_and_refresh_a_public_ranking_in_each_acti
     for payload in (edit.await_args.kwargs, fallback_channel.send.await_args.kwargs):
         field, = payload["embed"].fields
         assert field.name == "#1 · 1/7 essais"
-        assert field.value.startswith("<@22>\n🟩🟩🟩🟩🟩\n")
+        assert field.value.startswith("\u200b\n<@22>\n\u200b\n🟩🟩🟩🟩🟩\n")
         assert "<@11>" not in field.value and "POMME" not in field.value
         assert payload["allowed_mentions"].users is False
 

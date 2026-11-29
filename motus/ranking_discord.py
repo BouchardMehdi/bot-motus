@@ -22,10 +22,8 @@ _FALLBACK_TILES = {"placed": "🟩", "present": "🟨", "absent": "◼️", "spa
 
 
 def _duration_text(duration: timedelta) -> str:
-    whole_seconds, fraction = divmod(duration // timedelta(microseconds=1), 1_000_000)
-    minutes, seconds = divmod(whole_seconds, 60)
-    decimal = f",{fraction:06d}".rstrip("0") if fraction else ""
-    return f"{minutes} min {seconds:02d}{decimal} s" if minutes else f"{seconds}{decimal} s"
+    minutes, seconds = divmod(duration // timedelta(seconds=1), 60)
+    return f"{minutes} min {seconds:02d} s" if minutes else f"{seconds} s"
 
 
 def ranking_embed(page: RankingPage, emojis: GridTiles | None = None) -> discord.Embed:
@@ -56,7 +54,9 @@ def _ranking_colors(emojis: GridTiles | None) -> dict[str, str]:
 def _mini_grid(entry: RankedPlayer, page: RankingPage, colors: dict[str, str]) -> str:
     rows = ["".join(colors[STATES[tile]] for tile in row) for row in entry.tiles]
     rows.extend([colors["spare"] * page.columns] * (page.rows - len(rows)))
-    return "\n".join((f"<@{entry.player_id}>", *rows, f"*{_duration_text(entry.duration)}*"))
+    # Discord supprime les blancs au début d’un champ. Le caractère invisible conserve l’espacement.
+    space = "\u200b"
+    return "\n".join((space, f"<@{entry.player_id}>", space, *rows, f"*{_duration_text(entry.duration)}*"))
 
 
 class PublicRankingButton(discord.ui.DynamicItem[discord.ui.Button], template=r"motus:ranking:(?P<day>\d{4}-\d{2}-\d{2})"):
