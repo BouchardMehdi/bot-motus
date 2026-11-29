@@ -10,12 +10,15 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
+from .daily import PARIS
 from .daily_discord import check_owner
 from .database import Database
-from .results import RankingPage, ResultsError, ResultsService
+from .grid_tiles import STATES, GridTiles, tiles_for
+from .results import RankedPlayer, RankingPage, ResultsError, ResultsService
 
 logger = logging.getLogger(__name__)
 _DATABASE_ERROR = "Le classement est momentanément indisponible. Réessaie dans un instant."
+_FALLBACK_TILES = {"placed": "🟩", "present": "🟨", "absent": "◼️", "spare": "▪️"}
 
 
 def _duration_text(duration: timedelta) -> str:
@@ -25,19 +28,35 @@ def _duration_text(duration: timedelta) -> str:
     return f"{minutes} min {seconds:02d}{decimal} s" if minutes else f"{seconds}{decimal} s"
 
 
-def ranking_embed(page: RankingPage) -> discord.Embed:
-    lines = [
-        f"**{entry.rank}.** <@{entry.player_id}> · {entry.attempts} "
-        f"{'essai' if entry.attempts == 1 else 'essais'} · {_duration_text(entry.duration)}"
-        for entry in page.entries
-    ]
+def ranking_embed(page: RankingPage, emojis: GridTiles | None = None) -> discord.Embed:
     embed = discord.Embed(
-        title=f"Classement du mot du jour · {page.day:%d/%m/%Y}",
-        description="\n".join(lines) or "Aucun joueur n’a encore trouvé le mot.",
+        title=f"Classement Motus · {page.day:%d/%m/%Y}", color=0x2D9069,
     )
+    if not page.entries:
+        embed.description = "Aucun joueur n’a encore trouvé le mot."
+    colors = _ranking_colors(emojis)
+    for entry in page.entries:
+        value = _mini_grid(entry, page, colors)
+        if len(value) > 1024:
+            value = _mini_grid(entry, page, _FALLBACK_TILES)
+        embed.add_field(name=f"#{entry.rank} · {entry.attempts}/{page.rows} essais", value=value, inline=True)
     if page.index or page.has_next:
         embed.set_footer(text=f"Page {page.index + 1}")
     return embed
+
+
+def _ranking_colors(emojis: GridTiles | None) -> dict[str, str]:
+    if isinstance(emojis, GridTiles):
+        colors = {state: color for state in _FALLBACK_TILES if (color := emojis.compact(state)) is not None}
+        if colors.keys() == _FALLBACK_TILES.keys():
+            return colors
+    return _FALLBACK_TILES
+
+
+def _mini_grid(entry: RankedPlayer, page: RankingPage, colors: dict[str, str]) -> str:
+    rows = ["".join(colors[STATES[tile]] for tile in row) for row in entry.tiles]
+    rows.extend([colors["spare"] * page.columns] * (page.rows - len(rows)))
+    return "\n".join((f"<@{entry.player_id}>", *rows, f"*{_duration_text(entry.duration)}*"))
 
 
 class PublicRankingButton(discord.ui.DynamicItem[discord.ui.Button], template=r"motus:ranking:(?P<day>\d{4}-\d{2}-\d{2})"):
@@ -61,8 +80,17 @@ class DailyRankingPosts:
         self.database = database
         self.service = service
         self._retry_after: dict[tuple[str, str], float] = {}
+        self._refresh_on_start = True
 
     async def sync(self) -> None:
+        if self._refresh_on_start:
+            async with self.database.transaction() as connection:
+                await connection.execute(
+                    """UPDATE daily_ranking_posts SET revision = revision + 1
+                    WHERE day = ? AND message_id IS NOT NULL AND published_revision = revision""",
+                    (datetime.now(PARIS).date().isoformat(),),
+                )
+            self._refresh_on_start = False
         async with self.database.connect() as connection:
             pending = await connection.execute_fetchall(
                 "SELECT * FROM daily_ranking_posts WHERE published_revision < revision ORDER BY day, guild_id",
@@ -94,7 +122,7 @@ class DailyRankingPosts:
 
     async def _publish(self, post: Row, page: RankingPage) -> int:
         channel = self.client.get_partial_messageable(int(post["channel_id"]))
-        embed = ranking_embed(page)
+        embed = ranking_embed(page, getattr(self.client, "grid_tiles", None))
         view = None
         if page.has_next:
             embed.set_footer(text="Premiers résultats · Utilise le bouton pour consulter la suite.")
@@ -152,7 +180,9 @@ class RankingView(discord.ui.View):
 
 async def _edit_page(interaction: discord.Interaction, service: ResultsService, page: RankingPage) -> None:
     view = RankingView(service, page, interaction.user.id) if page.index or page.has_next else None
-    await interaction.edit_original_response(embed=ranking_embed(page), view=view, allowed_mentions=discord.AllowedMentions.none())
+    await interaction.edit_original_response(
+        embed=ranking_embed(page, tiles_for(interaction)), view=view, allowed_mentions=discord.AllowedMentions.none(),
+    )
 
 
 async def show_ranking(interaction: discord.Interaction, service: ResultsService, *, jour: str | None = None) -> None:

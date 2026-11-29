@@ -1,7 +1,8 @@
 """Résultats du mot du jour et historique personnel."""
 
+from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from sqlite3 import Row
 
@@ -10,6 +11,7 @@ from .database import Database
 from .game import DAILY_RULES, Game, GameRules, GameStatus, Tile
 
 _PAGE_SIZE = 8
+_RANKING_PAGE_SIZE = 4
 _HISTORY_PAGE_SIZE = 5
 
 
@@ -51,6 +53,7 @@ class RankedPlayer:
     rank: int
     attempts: int
     duration: timedelta
+    tiles: tuple[tuple[Tile, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +62,8 @@ class RankingPage:
     index: int
     entries: tuple[RankedPlayer, ...]
     has_next: bool
+    columns: int = DAILY_RULES.word_length
+    rows: int = 7
 
 
 class ResultsService:
@@ -77,29 +82,34 @@ class ResultsService:
 
         async with self._database.connect() as connection:
             rows = await connection.execute_fetchall(
-                """SELECT game.user_id, game.started_at, game.finished_at,
+                """SELECT puzzle.id, puzzle.solution, puzzle.word_length, puzzle.max_attempts,
+                    puzzle.ignore_accents, puzzle.expand_ligatures, game.user_id, game.started_at, game.finished_at,
                     (SELECT COUNT(*) FROM daily_attempts WHERE day_id = game.day_id AND user_id = game.user_id) AS attempts
                 FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
                 WHERE puzzle.day = ? AND game.status = 'won'""",
                 (day.isoformat(),),
             )
-        scores = sorted((
-            row["attempts"], datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"]),
-            int(row["user_id"]),
-        ) for row in rows)
+            if not rows:
+                return RankingPage(day, page, (), False)
+            entries = _ranked_page(rows, page)
+            puzzle = rows[0]
+            rules = _puzzle_rules(puzzle)
+            words_by_player: dict[int, list[str]] = defaultdict(list)
+            if entries:
+                placeholders = ", ".join("?" for _ in entries)
+                attempts = await connection.execute_fetchall(
+                    f"SELECT user_id, word FROM daily_attempts WHERE day_id = ? AND user_id IN ({placeholders}) ORDER BY ordinal",
+                    (puzzle["id"], *(str(entry.player_id) for entry in entries)),
+                )
+                for attempt in attempts:
+                    words_by_player[int(attempt["user_id"])].append(attempt["word"])
 
-        offset = page * _PAGE_SIZE
-        entries = []
-        previous_score = None
-        rank = 0
-        for position, (attempts, duration, player_id) in enumerate(scores[:offset + _PAGE_SIZE], 1):
-            score = attempts, duration
-            if score != previous_score:
-                rank = position
-                previous_score = score
-            if position > offset:
-                entries.append(RankedPlayer(player_id, rank, attempts, duration))
-        return RankingPage(day, page, tuple(entries), len(scores) > offset + _PAGE_SIZE)
+        cards = []
+        for entry in entries:
+            game = Game.restore(puzzle["solution"], rules, words_by_player[entry.player_id], status=GameStatus.WON)
+            cards.append(replace(entry, tiles=tuple(attempt.tiles for attempt in game.attempts)))
+        return RankingPage(day, page, tuple(cards), len(rows) > (page + 1) * _RANKING_PAGE_SIZE,
+                           rules.word_length, puzzle["max_attempts"])
 
     async def results(self, day: date | None = None, *, page: int = 0) -> ResultsPage:
         today = self._today()
@@ -180,7 +190,7 @@ class ResultsService:
         row = rows[0]
         words = tuple(attempt["attempt_word"] for attempt in rows if attempt["attempt_word"] is not None)
         result = _result(row, len(words))
-        rules = GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]), bool(row["expand_ligatures"]))
+        rules = _puzzle_rules(row)
         game = Game.restore(row["solution"], rules, words, status=result.status)
         tiles = tuple(attempt.tiles for attempt in game.attempts)
         solution = row["solution"].upper() if reveal_words else None
@@ -197,3 +207,26 @@ def _result(row: Row, attempts: int) -> Result:
         number=row["id"], day=date.fromisoformat(row["day"]), player_id=int(row["user_id"]),
         status=status, attempts=attempts, limit=row["max_attempts"], finished_at=finished_at,
     )
+
+
+def _puzzle_rules(row: Row) -> GameRules:
+    return GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]), bool(row["expand_ligatures"]))
+
+
+def _ranked_page(rows: list[Row], page: int) -> list[RankedPlayer]:
+    scores = sorted((
+        row["attempts"], datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"]),
+        int(row["user_id"]),
+    ) for row in rows)
+    offset = page * _RANKING_PAGE_SIZE
+    entries = []
+    previous_score = None
+    rank = 0
+    for position, (attempts, duration, player_id) in enumerate(scores[:offset + _RANKING_PAGE_SIZE], 1):
+        score = attempts, duration
+        if score != previous_score:
+            rank = position
+            previous_score = score
+        if position > offset:
+            entries.append(RankedPlayer(player_id, rank, attempts, duration))
+    return entries

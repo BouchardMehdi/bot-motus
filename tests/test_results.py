@@ -55,6 +55,9 @@ async def test_daily_ranking_orders_by_attempts_then_elapsed_time_and_ignores_un
     assert [(entry.player_id, entry.rank, entry.attempts, entry.duration.total_seconds()) for entry in page.entries] == [
         (202, 1, 1, 9), (303, 1, 1, 9), (101, 3, 1, 100), (404, 4, 2, 0),
     ]
+    assert page.columns == 5 and page.rows == 7
+    assert page.entries[0].tiles == ((Tile.CORRECT,) * 5,)
+    assert page.entries[-1].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,), (Tile.CORRECT,) * 5)
     assert (await results.ranking(slow.day)).entries == page.entries
     with pytest.raises(ResultsError, match="pas encore commencé"):
         await results.ranking(slow.day + timedelta(days=1))
@@ -67,9 +70,11 @@ async def test_daily_ranking_keeps_tied_ranks_across_pages(services):
         await play(daily, player, "POMME")
     first = await results.ranking()
     second = await results.ranking(page=1)
-    assert first.has_next and not second.has_next
-    assert [entry.player_id for entry in (*first.entries, *second.entries)] == list(range(101, 110))
+    third = await results.ranking(page=2)
+    assert first.has_next and second.has_next and not third.has_next
+    assert [entry.player_id for entry in (*first.entries, *second.entries, *third.entries)] == list(range(101, 110))
     assert second.entries[0].rank == 1
+    assert third.entries[0].rank == 1
 
 
 @pytest.mark.asyncio

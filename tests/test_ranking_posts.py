@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -7,13 +7,37 @@ import pytest
 
 from motus.daily import DailyService
 from motus.database import Database
+from motus.game import Tile
+from motus.grid_tiles import GridTiles, RANKING_TILES
 from motus.lexicon import Analysis, Entry, Lexicon
-from motus.ranking_discord import DailyRankingPosts
-from motus.results import ResultsService
+from motus.ranking_discord import DailyRankingPosts, ranking_embed
+from motus.results import RankedPlayer, RankingPage, ResultsService
+
+
+def test_ranking_card_renders_four_color_only_grids_within_discord_limits():
+    emojis = GridTiles(discord.PartialEmoji(name=name, id=18_300_000_000_000_000_000 + index)
+                      for index, name in enumerate(RANKING_TILES.values()))
+    played = ((Tile.PRESENT, Tile.ABSENT, Tile.ABSENT, Tile.CORRECT, Tile.ABSENT), (Tile.CORRECT,) * 5)
+    page = RankingPage(date(2026, 11, 29), 0, tuple(
+        RankedPlayer(18_000_000_000_000_000_000 + index, index + 1, 2, timedelta(seconds=19, microseconds=123456), played)
+        for index in range(4)
+    ), True)
+
+    card = ranking_embed(page, emojis)
+
+    assert len(card.fields) == 4 and len(card) <= 6000
+    for field in card.fields:
+        assert field.inline and len(field.value) <= 1024
+        name, *rows, duration = field.value.splitlines()
+        assert name.startswith("<@") and duration == "*19,123456 s*"
+        assert len(rows) == 7
+        assert rows[0].count("<:") == 5
+        assert rows[1] == emojis.compact("placed") * 5
+        assert rows[2:] == [emojis.compact("spare") * 5] * 5
 
 
 @pytest.mark.asyncio
-async def test_completed_games_publish_and_refresh_a_public_ranking_in_each_active_server(tmp_path):
+async def test_completed_games_publish_and_refresh_a_public_ranking_in_each_active_server(tmp_path, monkeypatch):
     database = Database(tmp_path / "motus.db")
     await database.initialize()
     async with database.transaction() as connection:
@@ -56,6 +80,15 @@ async def test_completed_games_publish_and_refresh_a_public_ranking_in_each_acti
     edit.assert_awaited_once()
     fallback_channel.send.assert_awaited_once()
     for payload in (edit.await_args.kwargs, fallback_channel.send.await_args.kwargs):
-        assert "**1.** <@22>" in payload["embed"].description
-        assert "<@11>" not in payload["embed"].description
+        field, = payload["embed"].fields
+        assert field.name == "#1 · 1/7 essais"
+        assert field.value.startswith("<@22>\n🟩🟩🟩🟩🟩\n")
+        assert "<@11>" not in field.value and "POMME" not in field.value
         assert payload["allowed_mentions"].users is False
+
+    # Un redémarrage actualise aussi la présentation du jour quand aucun résultat n’est en attente.
+    monkeypatch.setattr("motus.ranking_discord.datetime", SimpleNamespace(now=lambda _: now))
+    other_edit = fallback_channel.get_partial_message.return_value.edit = AsyncMock()
+    await DailyRankingPosts(client, database, results).sync()
+    assert edit.await_count == 2
+    other_edit.assert_awaited_once()

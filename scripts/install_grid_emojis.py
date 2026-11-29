@@ -8,7 +8,7 @@ import discord
 from PIL import Image, ImageDraw, ImageFont
 
 from motus.config import ConfigurationError, Settings
-from motus.grid_tiles import LETTERS, PALETTES, STATES, tile_name
+from motus.grid_tiles import LETTERS, PALETTES, RANKING_TILES, STATES, tile_name
 
 _FONT = Path(__file__).resolve().parents[1] / "motus" / "fonts" / "BarlowSemiCondensed-SemiBold.ttf"
 
@@ -28,15 +28,16 @@ def tile_png(state: str, letter: str, font: ImageFont.FreeTypeFont) -> bytes:
 
 async def install(token: str) -> None:
     font = ImageFont.truetype(_FONT, 82)
-    assets = [(state, "") for state in PALETTES if state != "key"]
-    assets.extend((state, letter) for letter in LETTERS for state in (*STATES.values(), "key"))
+    assets = [(tile_name(state), state, "") for state in PALETTES if state != "key"]
+    assets.extend((tile_name(state, letter), state, letter) for letter in LETTERS for state in (*STATES.values(), "key"))
+    assets.extend((name, state, "") for state, name in RANKING_TILES.items())
     async with discord.Client(intents=discord.Intents.none()) as client:
         await client.login(token)
         installed = {emoji.name for emoji in await client.fetch_application_emojis()}
-        pending = [(state, letter) for state, letter in assets if tile_name(state, letter) not in installed]
+        pending = [(name, state, letter) for name, state, letter in assets if name not in installed]
         print(f"Emojis de Motus à ajouter à l’application {client.application_id} · {len(pending)}", flush=True)
-        for index, (state, letter) in enumerate(pending, 1):
-            await client.create_application_emoji(name=tile_name(state, letter), image=tile_png(state, letter, font))
+        for index, (name, state, letter) in enumerate(pending, 1):
+            await client.create_application_emoji(name=name, image=tile_png(state, letter, font))
             if index % 20 == 0:
                 print(f"Emojis ajoutés · {index}/{len(pending)}", flush=True)
         print(f"Emojis de Motus disponibles · {len(assets)}", flush=True)

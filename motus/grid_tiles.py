@@ -9,6 +9,7 @@ from .game import Tile
 
 LETTERS = ascii_uppercase + "ÀÂÃÆÇÈÉÊËÎÏÑÓÔÖÛÜŒ"
 STATES = {Tile.CORRECT: "placed", Tile.PRESENT: "present", Tile.ABSENT: "absent"}
+RANKING_TILES = {"placed": "mtg", "present": "mty", "absent": "mta", "spare": "mts"}
 PALETTES = {
     "placed": ("#266B50", "#F8F9FA"),
     "present": ("#E9B957", "#171C25"),
@@ -25,10 +26,14 @@ def tile_name(state: str, letter: str = "") -> str:
 
 class GridTiles:
     def __init__(self, emojis: Iterable[discord.Emoji] = ()) -> None:
-        self._emojis = {emoji.name: str(emoji) for emoji in emojis if emoji.name.startswith("motus1_")}
+        self._emojis = {emoji.name: str(emoji) for emoji in emojis
+                        if emoji.name.startswith("motus1_") or emoji.name in RANKING_TILES.values()}
 
     def get(self, state: str, letter: str = "") -> str | None:
         return self._emojis.get(tile_name(state, letter))
+
+    def compact(self, state: str) -> str | None:
+        return self._emojis.get(RANKING_TILES[state])
 
 
 def tiles_for(interaction: discord.Interaction) -> GridTiles | None:
