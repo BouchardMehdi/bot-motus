@@ -43,7 +43,7 @@ async def test_consult_menu_publishes_daily_ranking_without_pinging_players():
     reply = interaction.edit_original_response.await_args.kwargs
     field = reply["embed"].fields[0]
     assert field.inline and field.name == "#1 · 2/7 essais"
-    assert field.value.startswith("\u200b\n<@456>\n\u200b\n") and field.value.endswith("\n*9 s*")
+    assert field.value.startswith("<@456>\n") and field.value.endswith("\n*9 s*")
     assert reply["allowed_mentions"].users is False
 
 

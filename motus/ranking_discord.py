@@ -54,9 +54,7 @@ def _ranking_colors(emojis: GridTiles | None) -> dict[str, str]:
 def _mini_grid(entry: RankedPlayer, page: RankingPage, colors: dict[str, str]) -> str:
     rows = ["".join(colors[STATES[tile]] for tile in row) for row in entry.tiles]
     rows.extend([colors["spare"] * page.columns] * (page.rows - len(rows)))
-    # Discord supprime les blancs au début d’un champ. Le caractère invisible conserve l’espacement.
-    space = "\u200b"
-    return "\n".join((space, f"<@{entry.player_id}>", space, *rows, f"*{_duration_text(entry.duration)}*"))
+    return "\n".join((f"<@{entry.player_id}>", *rows, f"*{_duration_text(entry.duration)}*"))
 
 
 class PublicRankingButton(discord.ui.DynamicItem[discord.ui.Button], template=r"motus:ranking:(?P<day>\d{4}-\d{2}-\d{2})"):
