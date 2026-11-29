@@ -21,6 +21,7 @@ from .results import ResultsService
 from .results_discord import show_daily_results
 from .training import TrainingService
 from .training_discord import training_menu
+from .weekly_ranking_discord import show_weekly_ranking
 
 logger = logging.getLogger(__name__)
 _BUTTONS = {"daily": "Mot du jour", "training": "Entraînement", "duel": "Duel", "consult": "Consulter"}
@@ -185,6 +186,7 @@ class ConsultView(discord.ui.View):
     @discord.ui.select(placeholder="Que veux-tu consulter ?", options=[
         discord.SelectOption(label="Profil", value="profile"), discord.SelectOption(label="Résultats", value="results"),
         discord.SelectOption(label="Classement", value="ranking"),
+        discord.SelectOption(label="Classement hebdomadaire", value="weekly_ranking"),
         discord.SelectOption(label="Historique", value="history"), discord.SelectOption(label="Règles", value="rules"),
     ])
     async def select(self, interaction: discord.Interaction, menu: discord.ui.Select) -> None:
@@ -195,6 +197,8 @@ class ConsultView(discord.ui.View):
             await show_daily_results(interaction, self.ui.results)
         elif action == "ranking":
             await show_ranking(interaction, self.ui.results)
+        elif action == "weekly_ranking":
+            await show_weekly_ranking(interaction, self.ui.results)
         elif action == "history":
             await show_history(interaction, self.ui.history)
         elif action == "rules":
@@ -228,7 +232,8 @@ def help_command(ui: PanelDiscord) -> app_commands.Command:
         view = PublishPanelView(ui, interaction.user.id) if _can_publish(interaction) else discord.utils.MISSING
         await interaction.response.send_message(
             "Bienvenue sur **Motus** ! Ouvre le panneau Motus du serveur pour jouer avec les boutons.\n"
-            "Raccourcis · `/motus` · `/entrainement` · `/duel creer` · `/profil` · `/resultats` · `/classement` · `/historique` · `/regles`",
+            "Raccourcis · `/motus` · `/entrainement` · `/duel creer` · `/profil` · `/resultats` · `/classement` · "
+            "`/classement_hebdo` · `/historique` · `/regles`",
             ephemeral=True, view=view,
         )
 

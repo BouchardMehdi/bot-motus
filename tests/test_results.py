@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -75,6 +75,37 @@ async def test_daily_ranking_keeps_tied_ranks_across_pages(services):
     assert [entry.player_id for entry in (*first.entries, *second.entries, *third.entries)] == list(range(101, 110))
     assert second.entries[0].rank == 1
     assert third.entries[0].rank == 1
+
+
+@pytest.mark.asyncio
+async def test_weekly_ranking_sums_daily_ranks_with_last_place_for_missing_days(services):
+    daily, results, clock = services
+    clock[0] = datetime(2026, 11, 23, 12, tzinfo=UTC)
+    await play(daily, 101, "POMME")
+    await play(daily, 202, "TABLE", "POMME")
+    await play(daily, 303, "TABLE", "TABLE", "POMME")
+    clock[0] += timedelta(days=1)
+    await play(daily, 202, "POMME")
+    await play(daily, 404, "TABLE", "POMME")
+    await play(daily, 101, *(["TABLE"] * 7))
+    clock[0] += timedelta(days=1)
+    await play(daily, 505, *(["TABLE"] * 7))
+
+    ranking = await results.weekly_ranking()
+    assert ranking.monday == date(2026, 11, 23)
+    assert [(entry.player_id, entry.rank, entry.daily_positions) for entry in ranking.entries] == [
+        (101, 1, (1, None, None)), (202, 1, (2, 1, None)), (303, 3, (3, None, None)), (404, 3, (None, 2, None)),
+    ]
+
+    clock[0] = datetime(2026, 11, 30, 0, tzinfo=UTC)
+    await play(daily, 505, "POMME")
+    assert [entry.player_id for entry in (await results.weekly_ranking()).entries] == [505]
+    previous = await results.weekly_ranking(date(2026, 11, 29))
+    assert [(entry.player_id, entry.rank, entry.daily_positions) for entry in previous.entries] == [
+        (entry.player_id, entry.rank, entry.daily_positions + (None,) * 4) for entry in ranking.entries
+    ]
+    with pytest.raises(ResultsError, match="pas encore commencé"):
+        await results.weekly_ranking(date(2026, 12, 7))
 
 
 @pytest.mark.asyncio
