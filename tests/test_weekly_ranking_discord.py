@@ -26,8 +26,8 @@ async def test_weekly_command_displays_a_selected_week_publicly():
     interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
     response = interaction.edit_original_response.await_args.kwargs
     assert "Du 23/11/2026 au 29/11/2026" in response["embed"].description
-    assert "**1.** <@456>\nLun. 1er · Mar. 2e · Mer. pas classé · Jeu. à venir" in response["embed"].description
-    assert response["embed"].footer.text is None
+    assert "🥇 <@456>\nLun.\u00a0`1er` · Mar.\u00a0`2e` · Mer.\u00a0`—` · Jeu.\u00a0`…`\nVen." in response["embed"].description
+    assert response["embed"].footer.text == "— Pas classé · … À venir"
     assert response["allowed_mentions"].users is False
 
 
@@ -64,7 +64,8 @@ async def test_weekly_publication_uses_paris_midnight_and_retries_durably(tmp_pa
     fallback.send.assert_awaited_once()
     service.weekly_ranking.assert_awaited_once_with(start)
     message = panel.send.await_args.kwargs
-    assert "Dim. pas classé" in message["embed"].description
+    assert "Dim.\u00a0`—`" in message["embed"].description
+    assert message["embed"].footer.text == "Page 1 · — Pas classé"
     assert message["view"].is_persistent()
     assert message["view"].children[0].custom_id == "motus:weekly:2026-11-23"
 
