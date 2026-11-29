@@ -18,8 +18,8 @@ from typing import BinaryIO, TextIO
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-from motus.game import DAILY_RULES, normalize_word
-from motus.lexicon import DEFAULT_LEXICON_PATH, LEXICON_FORMAT, Analysis, Entry, Lexicon
+from motus.game import normalize_word
+from motus.lexicon import DAILY_EXCLUSIONS_PATH, DEFAULT_LEXICON_PATH, LEXICON_FORMAT, Analysis, Entry, Lexicon, read_exclusions
 
 SOURCE_URL = "https://www.lexique.org/databases/Lexique/Lexique415.zip"
 SOURCE_SHA256 = "4919964adc4e45ef17c93bdc816152bc8f0857e4c29654299b517e366fd93166"
@@ -81,7 +81,7 @@ def build_entries(rows: Iterable[tuple[str, float | None, Analysis]]) -> tuple[E
 def write_dictionary(output: Path, entries: tuple[Entry, ...], exclusions: set[str]) -> None:
     grouped = defaultdict(list)
     for entry in entries:
-        grouped[str(len(entry.word))].append({
+        grouped[str(len(normalize_word(entry.word, ignore_accents=False)))].append({
             "word": entry.word,
             "frequency": entry.frequency,
             "analyses": [astuple(analysis) for analysis in entry.analyses],
@@ -121,16 +121,13 @@ def generate(archive: BinaryIO, output: Path, words_dir: Path) -> tuple[int, int
     ):
         entries = build_entries(chain(read_lexique(lexical_data), read_inclusions(inclusions)))
 
-    exclusions = {
-        normalize_word(line, ignore_accents=True)
-        for line in (words_dir / "exclusions.txt").read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    }
-    lexicon = Lexicon(entries, exclusions=exclusions)
+    exclusions = read_exclusions(words_dir / "exclusions.txt", expand_ligatures=False)
+    daily_exclusions = read_exclusions(words_dir / DAILY_EXCLUSIONS_PATH.name)
+    lexicon = Lexicon(entries, exclusions=exclusions, daily_exclusions=daily_exclusions)
     daily_solutions = lexicon.daily_solutions()
     if not daily_solutions:
         raise ValueError("Le dictionnaire généré ne contient aucune solution quotidienne.")
-    validator = lexicon.validator(DAILY_RULES)
+    validator = lexicon.daily_validator()
     if not all(validator(normalize_word(word, ignore_accents=True)) for word in daily_solutions):
         raise ValueError("Une solution quotidienne manque dans le dictionnaire des propositions.")
 

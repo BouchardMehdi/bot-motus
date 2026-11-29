@@ -4,7 +4,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY motus/__init__.py motus/game.py motus/lexicon.py ./motus/
 COPY scripts/generate_dictionary.py ./scripts/
-COPY words/inclusions.tsv words/exclusions.txt ./words/
+COPY words/inclusions.tsv words/exclusions.txt words/exclusions-quotidien.txt ./words/
 RUN python -m scripts.generate_dictionary
 
 FROM python:3.12-slim
@@ -20,7 +20,7 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
 
 COPY motus/ ./motus/
 COPY --from=lexicon --chown=motus:motus /app/words/lexique.json.gz ./words/
-COPY words/LICENSE.md ./words/
+COPY words/LICENSE.md words/exclusions-quotidien.txt ./words/
 
 USER motus
 CMD ["python", "-m", "motus"]

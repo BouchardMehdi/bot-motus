@@ -1,0 +1,192 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import pytest_asyncio
+
+from motus.daily import DailyService
+from motus.database import Database
+from motus.duel import DuelService
+from motus.game import GameRules, GameStatus, Tile
+from motus.history import HistoryMode, HistoryRef, HistoryService
+from motus.lexicon import Analysis, Entry, Lexicon
+from motus.results import ResultsError, ResultsService
+from motus.training import TrainingOptions, TrainingService
+
+
+@pytest_asyncio.fixture
+async def services(tmp_path):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    clock = [datetime(2026, 11, 27, 22, 59, tzinfo=UTC)]
+    lexicon = Lexicon([Entry(word, 1, (Analysis(word, "NOM"),)) for word in ("pomme", "table")], exclusions=("table",))
+    daily = DailyService(database, lexicon, clock=lambda: clock[0])
+    results = ResultsService(database, clock=lambda: clock[0])
+    return daily, results, clock
+
+
+async def play(daily, player, *words):
+    board = await daily.open(player)
+    for number, word in enumerate(words):
+        board = await daily.play(player, word, day=board.day, attempts_seen=number)
+    return board
+
+
+@pytest.mark.asyncio
+async def test_daily_ranking_orders_by_attempts_then_elapsed_time_and_ignores_unfinished_games(services):
+    daily, results, clock = services
+    clock[0] = clock[0].replace(hour=12, minute=0)
+    started = clock[0]
+    slow = await daily.open(101)
+    pending = await daily.open(999)
+    clock[0] = started + timedelta(seconds=40)
+    fast = await daily.open(202)
+    await daily.open(303)
+    clock[0] += timedelta(seconds=9)
+    assert (await daily.play(202, "POMME", day=fast.day, attempts_seen=0)).status is GameStatus.WON
+    assert (await daily.play(303, "POMME", day=fast.day, attempts_seen=0)).status is GameStatus.WON
+    await play(daily, 404, "TABLE", "POMME")
+    await play(daily, 505, *("TABLE",) * 7)
+    clock[0] = started + timedelta(seconds=100)
+    await daily.open(101)
+    assert (await daily.play(101, "POMME", day=slow.day, attempts_seen=0)).status is GameStatus.WON
+    assert await daily.open(999) == pending
+
+    page = await results.ranking()
+    assert [(entry.player_id, entry.rank, entry.attempts, entry.duration.total_seconds()) for entry in page.entries] == [
+        (202, 1, 1, 9), (303, 1, 1, 9), (101, 3, 1, 100), (404, 4, 2, 0),
+    ]
+    assert (await results.ranking(slow.day)).entries == page.entries
+    with pytest.raises(ResultsError, match="pas encore commencé"):
+        await results.ranking(slow.day + timedelta(days=1))
+
+
+@pytest.mark.asyncio
+async def test_daily_ranking_keeps_tied_ranks_across_pages(services):
+    daily, results, _ = services
+    for player in range(101, 110):
+        await play(daily, player, "POMME")
+    first = await results.ranking()
+    second = await results.ranking(page=1)
+    assert first.has_next and not second.has_next
+    assert [entry.player_id for entry in (*first.entries, *second.entries)] == list(range(101, 110))
+    assert second.entries[0].rank == 1
+
+
+@pytest.mark.asyncio
+async def test_current_day_permissions_and_release_at_midnight(services):
+    daily, results, clock = services
+    winner = await play(daily, 123, "TABLE", "POMME")
+    await play(daily, 234, *(["TABLE"] * 7))
+    await play(daily, 345, "TABLE")
+    await play(daily, 456, "POMME")
+
+    page = await results.results()
+    assert {entry.player_id for entry in page.entries} == {123, 234, 456}
+    assert page.entries[0].finished_at == clock[0]
+    for viewer in (234, 345, 567):
+        grid = await results.result_grid(viewer, 123, winner.day)
+        assert grid.words is None
+        assert grid.solution is None
+        assert grid.result.status is GameStatus.WON
+        assert grid.result.attempts == 2
+        assert grid.tiles[-1] == (Tile.CORRECT,) * 5
+
+    assert (await results.result_grid(456, 123, winner.day)).words == ("TABLE", "POMME")
+    assert (await results.result_grid(123, 234, winner.day)).words == ("TABLE",) * 7
+    with pytest.raises(ResultsError, match="pas de partie terminée"):
+        await results.result_grid(123, 345, winner.day)
+    with pytest.raises(ResultsError, match="n’a pas encore commencé"):
+        await results.results(winner.day + timedelta(days=1))
+
+    clock[0] += timedelta(minutes=1)
+    revealed = await results.result_grid(234, 123, winner.day)
+    assert revealed.words == ("TABLE", "POMME")
+    assert revealed.solution == "POMME"
+    today = await play(daily, 890, "POMME")
+    assert (await results.result_grid(123, 890, today.day)).words is None
+
+
+@pytest.mark.asyncio
+async def test_history_contains_only_older_personal_games_before_expiry_is_saved(services):
+    daily, results, clock = services
+    previous = await play(daily, 123, "TABLE")
+    await play(daily, 234, "POMME")
+    assert (await results.history(123)).entries == ()
+    with pytest.raises(ResultsError, match="mot du jour en cours"):
+        await results.history_grid(123, previous.day)
+
+    clock[0] += timedelta(minutes=1)
+    page = await results.history(123)
+    assert [entry.player_id for entry in page.entries] == [123]
+    assert page.entries[0].status is GameStatus.EXPIRED
+    assert (await results.history_grid(123, previous.day)).words == ("TABLE",)
+    assert (await results.history_grid(234, previous.day)).words == ("POMME",)
+    with pytest.raises(ResultsError, match="pas joué"):
+        await results.history_grid(456, previous.day)
+
+    async with daily.database.connect() as connection:
+        statuses = await connection.execute_fetchall("SELECT status FROM daily_games WHERE user_id = '123'")
+        assert [row["status"] for row in statuses] == ["in_progress"]
+
+
+@pytest.mark.asyncio
+async def test_paginated_results_and_history_have_no_duplicates(services):
+    daily, results, clock = services
+    for player in range(10, 20):
+        await play(daily, player, "POMME")
+    first = await results.results()
+    second = await results.results(page=1)
+    assert first.has_next and not second.has_next
+    assert [entry.player_id for entry in (*first.entries, *second.entries)] == list(range(10, 20))
+
+    for _ in range(9):
+        clock[0] += timedelta(days=1)
+        await play(daily, 10, "POMME")
+    first = await results.history(10)
+    second = await results.history(10, page=1)
+    assert first.has_next and not second.has_next
+    assert len(first.entries) == 5
+    assert [entry.number for entry in (*first.entries, *second.entries)] == list(range(9, 0, -1))
+
+
+@pytest.mark.asyncio
+async def test_history_lists_own_games_and_navigates_across_modes_and_attempt_pages(services):
+    daily, results, clock = services
+    lexicon = Lexicon([Entry(word, 1, (Analysis(word, "NOM"),)) for word in ("arbre", "table")], exclusions=("table",))
+    training = TrainingService(daily, lexicon, clock=lambda: clock[0])
+    duels = DuelService(daily, lexicon, clock=lambda: clock[0])
+    history = HistoryService(daily.database, results, training, duels, clock=lambda: clock[0])
+    old_daily = await play(daily, 123, "POMME")
+    clock[0] += timedelta(minutes=2)
+    await play(daily, 123, "POMME")
+    board = await training.open(123, TrainingOptions(GameRules(5, None)))
+    for seen in range(8):
+        await training.play(123, board.number, "TABLE", attempts_seen=seen)
+    await training.play(123, board.number, "ARBRE", attempts_seen=8)
+    clock[0] += timedelta(minutes=1)
+    await training.open(123)
+    duel = await duels.create(444, 55, 123)
+    await duels.join(444, duel.number, 456)
+    await duels.start(444, duel.number, 123)
+
+    assert not (await history.page(123, mode=HistoryMode.DUEL)).entries
+    await duels.play(444, duel.number, 123, "ARBRE", seen=0)
+    await duels.play(444, duel.number, 456, "ARBRE", seen=0)
+    daily_ref = HistoryRef(HistoryMode.DAILY, old_daily.number)
+    training_ref = HistoryRef(HistoryMode.TRAINING, board.number)
+    duel_ref = HistoryRef(HistoryMode.DUEL, duel.number)
+
+    assert [entry.ref for entry in (await history.page(123)).entries] == [duel_ref, training_ref, daily_ref]
+    assert [entry.ref for entry in (await history.page(456)).entries] == [duel_ref]
+    assert [entry.ref for entry in (await history.page(123, mode=HistoryMode.TRAINING)).entries] == [training_ref]
+    assert await history.daily_ref(123, old_daily.day) == daily_ref
+
+    detail = await history.detail(123, training_ref, mode=None)
+    assert (detail.older, detail.newer) == (daily_ref, duel_ref)
+    assert (detail.grid.count, len(detail.grid.attempts)) == (9, 7)
+    detail = await history.detail(123, training_ref, mode=HistoryMode.TRAINING, attempts_page=1)
+    assert (detail.older, detail.newer) == (None, None)
+    assert (detail.grid.page, len(detail.grid.attempts)) == (1, 2)
+    assert (await history.detail(123, duel_ref, mode=HistoryMode.DUEL)).grid.player.user_id == 123
+    with pytest.raises(ResultsError):
+        await history.detail(456, training_ref, mode=None)

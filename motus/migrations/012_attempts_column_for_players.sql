@@ -1,1 +1,0 @@
-ALTER TABLE daily_games ADD COLUMN nbAttempts INTEGER ;

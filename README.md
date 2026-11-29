@@ -43,13 +43,71 @@ docker compose logs -f bot
 
 Lorsque les journaux indiquent que Motus est connecté, essayer `/motus` sur le serveur. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
 
+## Installer le panneau de jeu
+
+1. Dans un salon comme `#motus`, lancer `/aide` avec la permission **Gérer le serveur**. Motus doit pouvoir voir le salon, envoyer des messages, intégrer des liens et lire l’historique.
+2. Cliquer sur **Publier le panneau**, puis épingler le message public. Il y a un panneau par serveur. Si le message est supprimé, un administrateur peut le republier depuis `/aide`.
+3. Les joueurs cliquent sur **Mot du jour**, **Entraînement** ou **Duel**. Les grilles restent privées. **Consulter** donne accès aux profils, aux résultats, à l’historique et aux règles.
+
+Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la partie du jour au moment du clic. **Entraînement** reprend une partie en cours ou propose de choisir ses réglages. **Duel** permet de créer un salon, de rejoindre un salon visible et de retrouver ses duels actifs. Les commandes restent disponibles comme raccourcis, dont `/aide` et `/regles`.
+
+À minuit, heure de Paris, Motus publie dans le même salon un nouveau message avec le bouton **Mot du jour**. Le panneau principal reste épinglé. Si le bot était arrêté, il publie uniquement l’annonce du jour en cours à sa reconnexion, si elle manque. Les panneaux déjà publiés bénéficient automatiquement de cette mise à jour.
+
 ## Jouer au mot du jour
 
 1. Lancer `/motus` dans un salon. La grille est visible uniquement par la personne qui joue.
 2. Cliquer sur **Proposer un mot** et saisir un mot de 5 lettres. Les accents sont ignorés pour la comparaison. Un mot inconnu ne consomme aucun essai. Chaque lettre bien placée apparaît en vert, une lettre présente ailleurs en jaune et une lettre absente ou en trop en gris.
-3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Après la partie, le bouton **Partager la grille** publie les couleurs dans le salon.
+3. Le joueur dispose de 7 essais. Il peut revenir avec `/motus`, même après un redémarrage ou depuis un autre serveur où le bot est installé. Chaque lettre apparaît dans son carré coloré, directement dans le message Discord. Le clavier reste visible sous la grille pendant la partie et affiche le meilleur état de chaque lettre. **Partager la grille** publie les sept lignes dans le salon, avec les lignes inutilisées en sombre et les lettres masquées.
 
-Le changement de journée suit minuit à Paris. À la première ouverture de la journée, Motus choisit le mot commun à tous les serveurs et expire les anciennes parties inachevées. Les anciens formulaires sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
+Les solutions et les propositions acceptent les pluriels, les féminins et les verbes à l’infinitif. Les formes uniquement conjuguées, les noms propres, les sigles et les abréviations sont exclus. Un mot comme `PORTE` reste valable grâce à son usage comme nom commun. `ECOLE` et `ÉCOLE` sont équivalents à la saisie. La grille affiche la graphie de la solution après une victoire. Les solutions sont tirées parmi tous les niveaux de difficulté.
+
+Dans les nouvelles parties, `Œ` occupe deux cases (`O` et `E`) et `Æ` occupe deux cases (`A` et `E`), même en mode accents stricts. On peut saisir `CŒUR` ou `COEUR` pour jouer le même mot en cinq lettres. Une grille déjà créée conserve la longueur et le comptage d’origine.
+
+Pour départager deux victoires à nombre d’essais égal, le temps de résolution correspond à la durée entre la première ouverture de la grille et la bonne réponse. Ces deux instants sont déjà enregistrés dans `daily_games` (`started_at` et `finished_at`). Rouvrir une grille ne remet pas le compteur à zéro.
+
+Le changement de journée suit minuit à Paris. Au premier accès au quotidien ou à l’entraînement de la journée, Motus réserve le mot commun à tous les serveurs et expire les anciennes parties quotidiennes inachevées. Les anciens formulaires du quotidien sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
+
+Les cases sont des emojis de l’application Discord. Pour une nouvelle application, installer les dépendances avec `python -m pip install -r requirements-dev.txt`, puis lancer `python -m scripts.install_grid_emojis` une fois depuis la racine du dépôt avec le `.env` de cette application. Le script ajoute seulement les emojis manquants. Redémarrer le bot pour charger la liste. Le rendu texte reste disponible si un emoji manque. Les lettres des emojis utilisent Barlow Semi Condensed. [Police](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/barlowsemicondensed) · [Licence SIL Open Font License](motus/fonts/OFL.txt)
+
+## Consulter un profil
+
+Lancer `/profil` pour voir ses statistiques ou renseigner l’option **joueur** pour consulter celles d’un autre membre. La réponse est visible uniquement par la personne qui lance la commande. Les boutons **Mot du jour**, **Entraînement** et **Duels** ouvrent leurs statistiques respectives. Le profil quotidien met en avant la série actuelle, le taux de réussite et le nombre de parties terminées, puis montre les victoires en 1 à 7 essais dans un graphique.
+
+Les statistiques portent sur les parties quotidiennes terminées par une victoire ou une défaite. Une journée manquée interrompt la série à minuit, heure de Paris. Une défaite interrompt la série dès le dernier essai. Chaque partie est comptée une seule fois, quel que soit le serveur Discord depuis lequel elle a été jouée.
+
+Le profil calcule les points à partir des parties sauvegardées avec `motus.scoring.daily_points`. Ce barème peut aussi servir au calcul des classements pour obtenir le même total.
+
+## Consulter les résultats, le classement et l’historique
+
+**`/classement`** ou **Consulter → Classement** affiche les joueurs qui ont trouvé le Mot du jour, tous serveurs confondus. Le nombre d’essais passe en premier, puis la durée exacte depuis la première ouverture de la grille. Deux scores identiques partagent le même rang. L’option **jour** de `/classement` permet de consulter une date passée.
+
+- **`/resultats`** réunit les parties terminées de tous les serveurs, de la plus récente à la plus ancienne. Sélectionner une partie affiche sa grille. Pendant la journée, les propositions détaillées sont réservées aux joueurs qui ont eux-mêmes trouvé le mot du jour. Les autres voient les couleurs, le statut et le nombre d’essais. Après minuit à Paris, utiliser l’option **jour** au format `JJ/MM/AAAA` pour consulter une journée passée et ses propositions.
+- **`/historique`** affiche cinq parties par page. Le filtre permet de voir tous les modes, le **Mot du jour**, l’**Entraînement** ou le **Duel**. Ouvrir une grille pour passer à la **Partie plus ancienne** ou à la **Partie plus récente** dans le même filtre. **Page d’essais** permet de parcourir les essais d’une même partie par groupes de sept. **Choisir une date** retrouve un ancien Mot du jour. Les parties quotidiennes inachevées d’une journée passée restent consultables.
+
+Les deux commandes répondent en privé. Les boutons **Précédent** et **Suivant** permettent de parcourir les listes longues.
+
+Les boutons **Page d’essais** servent aussi à parcourir la grille d’un entraînement ou d’un duel en cours lorsque la partie dépasse sept essais.
+
+## Jouer en entraînement
+
+Lancer `/entrainement` pour jouer en solo ou reprendre une partie en cours après un redémarrage. Pour une nouvelle partie, les réglages par défaut sont 5 lettres, 7 essais et les accents ignorés. Les options permettent de choisir de 4 à 10 lettres, de 1 à 30 essais ou les essais illimités, ainsi que les accents stricts. Les options de conjugaison, de pluriel, de féminin et de nom propre filtrent les solutions. Les noms propres disponibles dépendent des analyses du lexique.
+
+Les difficultés utilisent la fréquence des graphies dans le corpus. **Courants** correspond à au moins 10 occurrences par million, **Intermédiaires** à 1 à 9,999. **Tous niveaux** utilise l’ensemble des mots éligibles aux réglages. En cas de liste vide, changer un réglage pour élargir le choix.
+
+Les mots invalides laissent le nombre d’essais intact. Les boutons d’historique permettent de parcourir une partie longue. **Abandonner** termine la partie et **Rejouer** lance une nouvelle partie avec les mêmes réglages. Le tirage d’entraînement exclut les graphies équivalentes au mot du jour, même en mode accents stricts. Au changement de jour, le tirage quotidien privilégie les mots libres d’entraînement. Si une même solution doit être utilisée faute d’alternative pour le quotidien, la grille d’entraînement est temporairement masquée et reste abandonnable.
+
+Le profil affiche séparément les statistiques d’entraînement et celles des parties à essais illimités. Le taux de réussite et la moyenne d’essais portent sur les parties terminées, abandons compris. Les scores et séries du quotidien se calculent uniquement à partir des parties quotidiennes.
+
+## Jouer en duel
+
+1. Lancer `/duel creer` dans un salon où Motus peut **voir le salon**, **envoyer des messages**, **intégrer des liens** et **lire l’historique des messages**. Dans un fil, Motus doit aussi pouvoir y envoyer des messages. Le créateur est inscrit d’office. Un salon sans activité expire après 15 minutes.
+2. Les autres joueurs cliquent sur **Rejoindre**. Le créateur peut modifier les réglages dans le formulaire **Configurer**. Par défaut, le duel dure 5 minutes et accueille jusqu’à 10 joueurs. Les limites sont de 1 à 30 minutes, 2 à 20 joueurs, 4 à 10 lettres et 1 à 30 essais. Saisir `essais=0` pour choisir les essais illimités. Les difficultés et les filtres du lexique suivent les réglages de l’entraînement.
+3. Le créateur clique sur **Lancer la partie** à partir de deux joueurs et reçoit sa grille privée dans le salon. La confirmation de chaque joueur inscrit avec **Rejoindre** se transforme en grille dans ce même salon. Chaque grille est visible uniquement par son joueur. Après un redémarrage du bot ou si la réponse d’inscription a expiré, **Ouvrir ma grille** ou `/duel reprendre` avec le numéro du duel donne accès à la même partie. Le mot et le délai sont communs. `/duel abandonner` permet de quitter une partie en cours.
+4. Dès que tout le monde a terminé ou que le délai est écoulé, Motus publie un message de fin avec le mot et le classement dans le salon. Les grilles ouvertes sont clôturées et les nouvelles propositions sont refusées. Les joueurs qui ont trouvé passent en tête, classés par nombre d’essais croissant. À nombre d’essais égal, gagne le premier à avoir envoyé la bonne réponse depuis le départ commun. Pour les autres, Motus compare le meilleur essai, d’abord le nombre de lettres vertes, puis le nombre de lettres jaunes. À égalité, un joueur qui a proposé au moins un mot passe devant ceux qui n’ont rien joué, puis le nombre total d’essais départage. `/duel resultats` publie de nouveau le classement dans le salon du duel. **Voir les grilles** ouvre le détail en privé.
+
+Le délai et les propositions survivent au redémarrage. Les boutons du salon restent utilisables après reconnexion. Si le message du salon a été supprimé, le créateur peut le republier avec `/duel salon numero:`. Motus écarte les équivalents sans accents du mot du jour au lancement et protège les grilles si une collision survient au changement de jour.
+
+Dans `/profil`, la victoire en duel est réservée au premier joueur classé qui a trouvé le mot. Les temps moyen et record portent sur les résolutions réussies, regroupées par réglages. Le profil affiche les quatre configurations réussies les plus récentes.
 
 ## Intégrer le moteur de jeu
 
@@ -76,14 +134,14 @@ from motus.lexicon import Lexicon
 lexique = Lexicon.load()
 solutions = lexique.daily_solutions()
 partie = Game(solutions[0], DAILY_RULES)
-essai = partie.play("MANGE", is_allowed=lexique.validator(DAILY_RULES))
+essai = partie.play("PORTE", is_allowed=lexique.daily_validator())
 ```
 
-`daily_solutions()` fournit une seule graphie par clé sans accents, pour un tirage uniforme parmi ces clés par le service quotidien. Quand plusieurs graphies éligibles ont la même clé, le moteur lexical retient la plus fréquente dans le corpus, puis la première par ordre lexicographique en cas d’égalité. Tous les niveaux de fréquence sont admis pour le quotidien. Pour les autres modes, `solutions(rules, filters)` peut filtrer les catégories, les formes fléchies et la fréquence d’apparition par million de mots. La validation des propositions reste indépendante de ces filtres.
+`daily_solutions()` fournit une seule graphie par clé sans accents, pour un tirage uniforme parmi ces clés par le service quotidien. Quand plusieurs graphies éligibles ont la même clé, le moteur lexical retient la plus fréquente dans le corpus, puis la première par ordre lexicographique en cas d’égalité. Tous les niveaux de fréquence sont admis pour le quotidien. Pour l’entraînement et le duel, `solutions(rules, filters)` permet de régler les catégories, les formes fléchies et le niveau de difficulté. Leur validation des propositions reste indépendante de leurs filtres de tirage.
 
-Pour ajouter une graphie ou une analyse, éditer `words/inclusions.tsv`. Les colonnes sont le mot, le lemme, le code grammatical, le genre, le nombre et, si nécessaire, les codes verbaux séparés par une virgule. Pour retirer une graphie des solutions, l’ajouter dans `words/exclusions.txt`. L’exclusion s’applique aussi à ses équivalents sans accents. Régénérer le fichier après chaque modification.
+Pour ajouter une graphie ou une analyse, éditer `words/inclusions.tsv`. Les colonnes sont le mot, le lemme, le code grammatical, le genre, le nombre et, si nécessaire, les codes verbaux séparés par une virgule. Pour retirer une graphie des solutions de tous les modes, l’ajouter dans `words/exclusions.txt`. Régénérer le lexique après une modification de ces deux fichiers. `words/exclusions-quotidien.txt` retire une graphie des solutions et des propositions du seul Mot du jour. Ce fichier est lu au démarrage. Ces exclusions s’appliquent aussi aux équivalents sans accents.
 
-Lexique provient d’un corpus de sous-titres. Sa couverture dépend du corpus et ses étiquettes peuvent contenir des erreurs. Les mots composés avec espaces, traits d’union ou apostrophes sont écartés par les règles de saisie. Les sigles, abréviations et noms propres sont incomplètement identifiés par la source. Les exclusions manuelles complètent le filtrage. L’option autorisant les noms propres s’applique aux analyses explicitement renseignées avec `NOM:pro`. Les formes verbales sans mode renseigné restent acceptées en proposition. Les règles de solution s’appliquent à chaque analyse indépendamment, ce qui garde par exemple `FERME` grâce à son usage comme nom.
+Lexique provient d’un corpus de sous-titres. Sa couverture dépend du corpus et ses étiquettes peuvent contenir des erreurs. Les mots composés avec espaces, traits d’union ou apostrophes sont écartés par les règles de saisie. Les sigles, abréviations et noms propres sont incomplètement identifiés par la source. Les exclusions manuelles complètent le filtrage. Dans les modes configurables, l’option autorisant les noms propres pour le tirage s’applique aux analyses explicitement renseignées avec `NOM:pro`.
 
 ## Arborescence
 

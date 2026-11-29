@@ -1,0 +1,199 @@
+"""Résultats du mot du jour et historique personnel."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from sqlite3 import Row
+
+from .daily import PARIS
+from .database import Database
+from .game import DAILY_RULES, Game, GameRules, GameStatus, Tile
+
+_PAGE_SIZE = 8
+_HISTORY_PAGE_SIZE = 5
+
+
+class ResultsError(ValueError):
+    """La grille demandée est indisponible ou protégée."""
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    number: int
+    day: date
+    player_id: int
+    status: GameStatus
+    attempts: int
+    limit: int
+    finished_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class ResultsPage:
+    day: date | None
+    index: int
+    entries: tuple[Result, ...]
+    has_next: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ResultGrid:
+    result: Result
+    tiles: tuple[tuple[Tile, ...], ...]
+    words: tuple[str, ...] | None
+    word_length: int = DAILY_RULES.word_length
+    solution: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RankedPlayer:
+    player_id: int
+    rank: int
+    attempts: int
+    duration: timedelta
+
+
+@dataclass(frozen=True, slots=True)
+class RankingPage:
+    day: date
+    index: int
+    entries: tuple[RankedPlayer, ...]
+    has_next: bool
+
+
+class ResultsService:
+    def __init__(self, database: Database, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
+        self._database = database
+        self._clock = clock
+
+    def _today(self) -> date:
+        return self._clock().astimezone(PARIS).date()
+
+    async def ranking(self, day: date | None = None, *, page: int = 0) -> RankingPage:
+        today = self._today()
+        day = today if day is None else day
+        if day > today:
+            raise ResultsError("Cette journée n’a pas encore commencé.")
+
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                """SELECT game.user_id, game.started_at, game.finished_at,
+                    (SELECT COUNT(*) FROM daily_attempts WHERE day_id = game.day_id AND user_id = game.user_id) AS attempts
+                FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
+                WHERE puzzle.day = ? AND game.status = 'won'""",
+                (day.isoformat(),),
+            )
+        scores = sorted((
+            row["attempts"], datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"]),
+            int(row["user_id"]),
+        ) for row in rows)
+
+        offset = page * _PAGE_SIZE
+        entries = []
+        previous_score = None
+        rank = 0
+        for position, (attempts, duration, player_id) in enumerate(scores[:offset + _PAGE_SIZE], 1):
+            score = attempts, duration
+            if score != previous_score:
+                rank = position
+                previous_score = score
+            if position > offset:
+                entries.append(RankedPlayer(player_id, rank, attempts, duration))
+        return RankingPage(day, page, tuple(entries), len(scores) > offset + _PAGE_SIZE)
+
+    async def results(self, day: date | None = None, *, page: int = 0) -> ResultsPage:
+        today = self._today()
+        day = today if day is None else day
+        if day > today:
+            raise ResultsError("Cette journée n’a pas encore commencé.")
+
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                """SELECT puzzle.id, puzzle.day, puzzle.max_attempts, game.user_id, game.status, game.finished_at,
+                    (SELECT COUNT(*) FROM daily_attempts WHERE day_id = game.day_id AND user_id = game.user_id) AS attempts
+                FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
+                WHERE puzzle.day = ? AND game.status IN ('won', 'lost')
+                ORDER BY game.finished_at DESC, game.user_id
+                LIMIT ? OFFSET ?""",
+                (day.isoformat(), _PAGE_SIZE + 1, page * _PAGE_SIZE),
+            )
+        return self._page(day, page, rows, _PAGE_SIZE)
+
+    async def history(self, player_id: int, *, page: int = 0) -> ResultsPage:
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                """SELECT puzzle.id, puzzle.day, puzzle.max_attempts, game.user_id, game.status, game.finished_at,
+                    (SELECT COUNT(*) FROM daily_attempts WHERE day_id = game.day_id AND user_id = game.user_id) AS attempts
+                FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
+                WHERE game.user_id = ? AND puzzle.day < ?
+                ORDER BY puzzle.day DESC
+                LIMIT ? OFFSET ?""",
+                (str(player_id), self._today().isoformat(), _HISTORY_PAGE_SIZE + 1, page * _HISTORY_PAGE_SIZE),
+            )
+        return self._page(None, page, rows, _HISTORY_PAGE_SIZE)
+
+    async def result_grid(self, viewer_id: int, player_id: int, day: date) -> ResultGrid:
+        today = self._today()
+        if day > today:
+            raise ResultsError("Cette journée n’a pas encore commencé.")
+
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                """SELECT puzzle.*, game.user_id, game.status, game.finished_at, viewer.status AS viewer_status,
+                    attempt.word AS attempt_word
+                FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
+                LEFT JOIN daily_games AS viewer ON viewer.day_id = puzzle.id AND viewer.user_id = ?
+                LEFT JOIN daily_attempts AS attempt ON attempt.day_id = game.day_id AND attempt.user_id = game.user_id
+                WHERE puzzle.day = ? AND game.user_id = ? AND game.status IN ('won', 'lost')
+                ORDER BY attempt.ordinal""",
+                (str(viewer_id), day.isoformat(), str(player_id)),
+            )
+        if not rows:
+            raise ResultsError("Ce joueur n’a pas de partie terminée pour cette journée.")
+        reveal_words = day < today or rows[0]["viewer_status"] == GameStatus.WON
+        return self._grid(rows, reveal_words=reveal_words)
+
+    async def history_grid(self, player_id: int, day: date) -> ResultGrid:
+        if day >= self._today():
+            raise ResultsError("Le mot du jour en cours est disponible avec `/motus`.")
+
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                """SELECT puzzle.*, game.user_id, game.status, game.finished_at, attempt.word AS attempt_word
+                FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
+                LEFT JOIN daily_attempts AS attempt ON attempt.day_id = game.day_id AND attempt.user_id = game.user_id
+                WHERE puzzle.day = ? AND game.user_id = ?
+                ORDER BY attempt.ordinal""",
+                (day.isoformat(), str(player_id)),
+            )
+        if not rows:
+            raise ResultsError("Tu n’as pas joué de partie ce jour-là.")
+        return self._grid(rows, reveal_words=True)
+
+    @staticmethod
+    def _page(day: date | None, index: int, rows: list[Row], size: int) -> ResultsPage:
+        entries = tuple(_result(row, row["attempts"]) for row in rows[:size])
+        return ResultsPage(day, index, entries, len(rows) > size)
+
+    @staticmethod
+    def _grid(rows: list[Row], *, reveal_words: bool) -> ResultGrid:
+        row = rows[0]
+        words = tuple(attempt["attempt_word"] for attempt in rows if attempt["attempt_word"] is not None)
+        result = _result(row, len(words))
+        rules = GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]), bool(row["expand_ligatures"]))
+        game = Game.restore(row["solution"], rules, words, status=result.status)
+        tiles = tuple(attempt.tiles for attempt in game.attempts)
+        solution = row["solution"].upper() if reveal_words else None
+        display_words = tuple(attempt.word for attempt in game.attempts) if reveal_words else None
+        return ResultGrid(result, tiles, display_words, rules.word_length, solution)
+
+
+def _result(row: Row, attempts: int) -> Result:
+    status = GameStatus(row["status"])
+    if status is GameStatus.IN_PROGRESS:
+        status = GameStatus.EXPIRED
+    finished_at = datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None
+    return Result(
+        number=row["id"], day=date.fromisoformat(row["day"]), player_id=int(row["user_id"]),
+        status=status, attempts=attempts, limit=row["max_attempts"], finished_at=finished_at,
+    )

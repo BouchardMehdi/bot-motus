@@ -45,7 +45,7 @@ def generated_lexicon(tmp_path):
 def test_daily_solutions_keep_valid_uses_and_rare_words(generated_lexicon):
     lexicon, entries = generated_lexicon
 
-    assert set(lexicon.daily_solutions()) == {"belle", "chats", "ferme", "jouer", "pêche", "zloty"}
+    assert set(lexicon.daily_solutions()) == {"belle", "chats", "cœur", "ferme", "jouer", "pêche", "zloty"}
     ferme = next(entry for entry in entries if entry.word == "ferme")
     assert {analysis.category for analysis in ferme.analyses} == {"NOM", "VER"}
     assert ferme.frequency == 159
@@ -60,8 +60,20 @@ def test_guess_validation_is_separate_and_uses_game_normalization(generated_lexi
         assert validator(normalize_word(word, ignore_accents=True))
     assert not validator("LYON")
     assert not lexicon.validator(GameRules(10, 7))("TIRET-TEST")
-    assert lexicon.validator(GameRules(4, 7))("CŒUR")
+    assert validator("COEUR")
+    assert not lexicon.validator(GameRules(4, 7))("COEUR")
+    assert lexicon.validator(GameRules(4, 7, expand_ligatures=False))("CŒUR")
     assert Game("pêche", DAILY_RULES).play("mange", is_allowed=validator).word == "MANGE"
+
+
+def test_daily_validation_uses_eligible_analyses_and_loads_manual_exclusions(generated_lexicon):
+    lexicon, _ = generated_lexicon
+    allowed = lexicon.daily_validator()
+
+    for word in ("BELLE", "CHATS", "COEUR", "FERME", "JOUER", "PECHE", "ZLOTY"):
+        assert allowed(word)
+    for word in ("VISEE", "AYANT", "MANGE", "RADAR"):
+        assert not allowed(word)
 
 
 def test_configurable_solutions_apply_filters_per_analysis(generated_lexicon):

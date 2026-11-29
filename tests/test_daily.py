@@ -8,6 +8,7 @@ from motus.daily import DailyGameError, DailyService
 from motus.database import Database
 from motus.game import DAILY_RULES, GameFinishedError, GameStatus, InvalidWordError
 from motus.lexicon import Analysis, Entry, Lexicon
+from motus.results import ResultsService
 
 
 def lexicon_with(*solutions: str) -> Lexicon:
@@ -40,14 +41,41 @@ async def test_same_puzzle_for_every_player_and_after_restart(daily):
     changed_lexicon = Lexicon([Entry("arbre", 1, (Analysis("arbre", "NOM"),))])
     restarted_service = DailyService(restarted, changed_lexicon, clock=lambda: clock[0])
 
+    started_at = clock[0].isoformat()
+    clock[0] += timedelta(minutes=3)
     assert await restarted_service.open(123) == board
     assert (await restarted_service.open(456)).attempts == ()
     win = await restarted_service.play(123, "PECHE", day=board.day, attempts_seen=1)
     assert win.status is GameStatus.WON
+    assert win.solution == "PÊCHE"
     assert await restarted_service.open(123) == win
     async with restarted.transaction() as connection:
-        games = await connection.execute_fetchall("SELECT user_id, finished_at FROM daily_games ORDER BY user_id")
-        assert [tuple(row) for row in games] == [("123", clock[0].isoformat()), ("456", None)]
+        games = await connection.execute_fetchall("SELECT user_id, started_at, finished_at FROM daily_games ORDER BY user_id")
+        assert [tuple(row) for row in games] == [("123", started_at, clock[0].isoformat()), ("456", started_at, None)]
+
+
+@pytest.mark.asyncio
+async def test_legacy_daily_board_recovers_then_new_day_expands_ligatures(daily):
+    service, clock = daily
+    service = DailyService(service.database, lexicon_with("cœur"), clock=lambda: clock[0])
+    async with service.database.transaction() as connection:
+        await connection.execute(
+            """INSERT INTO daily_words (day, solution, solution_key, cycle, word_length, max_attempts, ignore_accents, expires_at)
+            VALUES ('2026-11-26', 'cœurs', 'CŒURS', 1, 5, 7, 1, '2026-11-26T23:00:00+00:00')""",
+        )
+
+    legacy = await service.open(123)
+    assert not legacy.rules.expand_ligatures
+    won = await service.play(123, "CŒURS", day=legacy.day, attempts_seen=0)
+    assert won.status is GameStatus.WON and won.attempts[0].word == "CŒURS"
+
+    clock[0] += timedelta(days=1)
+    results = ResultsService(service.database, clock=lambda: clock[0])
+    assert (await results.history_grid(123, legacy.day)).words == ("CŒURS",)
+    current = await service.open(123)
+    assert current.rules == DAILY_RULES
+    won = await service.play(123, "CŒUR", day=current.day, attempts_seen=0)
+    assert won.status is GameStatus.WON and won.attempts[0].word == "COEUR"
 
 
 @pytest.mark.asyncio
@@ -62,10 +90,37 @@ async def test_invalid_word_does_not_count_and_loss_stays_final(daily):
     for ordinal in range(7):
         board = await service.play(123, "TABLE", day=board.day, attempts_seen=ordinal)
     assert board.status is GameStatus.LOST
+    assert board.solution is None
 
     with pytest.raises(GameFinishedError):
         await service.play(123, "PECHE", day=board.day, attempts_seen=7)
     assert await service.open(123) == board
+
+
+@pytest.mark.asyncio
+async def test_daily_rejects_lexicon_entries_disallowed_by_the_rules_without_spending_attempts(daily):
+    service, clock = daily
+    lexicon = Lexicon([
+        Entry("école", 1, (Analysis("école", "NOM"),)),
+        Entry("mange", 1, (Analysis("manger", "VER", verb_forms=("ind:pre:1",)),)),
+        Entry("Tokyo", 1, (Analysis("Tokyo", "NOM:pro"),)),
+        Entry("abcde", 1, (Analysis("abcde", "SIG"),)),
+        Entry("radar", 1, (Analysis("radar", "NOM"),)),
+        Entry("porte", 1, (Analysis("porte", "NOM"), Analysis("porter", "VER", verb_forms=("ind:pre:1",)))),
+    ], exclusions=("porte",), daily_exclusions=("radar",))
+    service = DailyService(service.database, lexicon, clock=lambda: clock[0])
+    board = await service.open(123)
+
+    for word in ("MANGE", "TOKYO", "ABCDE", "RADAR"):
+        assert lexicon.validator(DAILY_RULES)(word)
+        with pytest.raises(InvalidWordError):
+            await service.play(123, word, day=board.day, attempts_seen=0)
+    assert (await service.open(123)).attempts == ()
+
+    await service.play(123, "PORTE", day=board.day, attempts_seen=0)
+    win = await service.play(123, "ECOLE", day=board.day, attempts_seen=1)
+    assert win.solution == "ÉCOLE"
+    assert win.status is GameStatus.WON
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,6 @@ CREATE TABLE daily_games (
     status TEXT NOT NULL CHECK (status IN ('in_progress', 'won', 'lost', 'expired')),
     started_at TEXT NOT NULL,
     finished_at TEXT,
-     
     PRIMARY KEY (day_id, user_id),
     CHECK ((status = 'in_progress') = (finished_at IS NULL))
 );
