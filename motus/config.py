@@ -27,6 +27,7 @@ class Settings:
     database_path: Path = Path("data/motus.db")
     admin_guild_id: int | None = None
     admin_user_id: int | None = None
+    feedback_channel_id: int | None = None
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -39,6 +40,7 @@ class Settings:
         guild_id = _discord_id("DISCORD_TEST_GUILD_ID")
         admin_guild_id = _discord_id("DISCORD_ADMIN_GUILD_ID")
         admin_user_id = _discord_id("DISCORD_ADMIN_USER_ID")
+        feedback_channel_id = _discord_id("DISCORD_FEEDBACK_CHANNEL_ID")
         if (admin_guild_id is None) != (admin_user_id is None):
             raise ConfigurationError("Renseigne DISCORD_ADMIN_GUILD_ID et DISCORD_ADMIN_USER_ID ensemble.")
 
@@ -47,4 +49,4 @@ class Settings:
             raise ConfigurationError("LOG_LEVEL doit être un niveau de journalisation valide.")
 
         database_path = Path(os.getenv("DATABASE_PATH", "").strip() or "data/motus.db")
-        return cls(token, guild_id, log_level, database_path, admin_guild_id, admin_user_id)
+        return cls(token, guild_id, log_level, database_path, admin_guild_id, admin_user_id, feedback_channel_id)

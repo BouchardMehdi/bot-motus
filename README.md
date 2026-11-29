@@ -63,6 +63,14 @@ Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la
 
 À minuit, heure de Paris, Motus publie dans le même salon un nouveau message avec le bouton **Mot du jour**. Le panneau principal reste épinglé. Si le bot était arrêté, il publie uniquement l’annonce du jour en cours à sa reconnexion, si elle manque. Les panneaux déjà publiés bénéficient automatiquement de cette mise à jour.
 
+## Proposer une idée ou signaler un problème
+
+**`/suggestion`** et **`/signalement`** ouvrent un formulaire avec un titre et un message. Motus transmet le formulaire, le nom et l’identifiant Discord de son auteur, ainsi que le serveur et le salon d’origine, à l’équipe. Le joueur reçoit une confirmation privée avec une référence.
+
+Créer un salon textuel privé pour l’équipe, par exemple `#retours-motus`, dans un serveur où Motus est installé. Autoriser le bot à voir le salon, à y envoyer des messages, à intégrer des liens et à lire l’historique des messages. Copier l’identifiant du salon dans `DISCORD_FEEDBACK_CHANNEL_ID` dans le `.env`, puis redémarrer le bot. Ce salon centralise les formulaires de tous les serveurs. Sans identifiant configuré, Motus indique que la réception est indisponible.
+
+Depuis le serveur d’administration, le compte autorisé peut lancer **`/admin suggestions`** ou **`/admin signalements`**. Motus répond en privé, du plus récent au plus ancien, avec des liens vers les messages complets. Le bouton **Plus anciens** permet de continuer à parcourir l’historique du salon.
+
 ## Jouer au mot du jour
 
 1. Lancer `/motus` dans un salon. La grille est visible uniquement par la personne qui joue.
