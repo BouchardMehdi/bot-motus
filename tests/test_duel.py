@@ -2,11 +2,13 @@ import asyncio
 import json
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 
 import motus.database as database_module
+from motus import maintenance
 from motus.daily import DailyService
 from motus.database import Database
 from motus.duel import DuelError, DuelOptions, DuelService, DuelStatus
@@ -301,6 +303,7 @@ async def test_migration_removes_legacy_dm_delivery_and_preserves_active_grids(t
     duels = DuelService(daily, lexicon, clock=lambda: now)
     with monkeypatch.context() as patch:
         patch.setattr(database_module, "MIGRATIONS_PATH", original)
+        patch.setattr(maintenance, "is_active", AsyncMock(return_value=False))
         await database.initialize()
         lobby = await duels.create(1, 10, 100)
         await duels.join(1, lobby.number, 200)

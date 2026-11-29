@@ -6,6 +6,7 @@ from aiosqlite import OperationalError
 from discord import app_commands
 from discord.ext import tasks
 
+from .admin_discord import admin_commands, publish_maintenance_announcements
 from .daily import DailyService
 from .daily_discord import daily_command
 from .duel import DuelService
@@ -29,11 +30,18 @@ logger = logging.getLogger(__name__)
 class MotusBot(discord.Client):
     def __init__(
         self, daily: DailyService, test_guild_id: int | None = None, *, training: TrainingService, duels: DuelService,
+        admin_guild_id: int | None = None, admin_user_id: int | None = None,
     ) -> None:
         super().__init__(intents=discord.Intents.none())
         self.tree = app_commands.CommandTree(self)
+        self.database = daily.database
         self.grid_tiles = GridTiles()
         self.test_guild = discord.Object(id=test_guild_id) if test_guild_id else None
+        self.admin_guild = None
+        if admin_guild_id is not None and admin_user_id is not None:
+            self.admin_guild = discord.Object(id=admin_guild_id)
+            commands = admin_commands(self.database, admin_guild_id, admin_user_id, self.close)
+            self.tree.add_command(commands, guild=self.admin_guild)
         self.duel_ui = DuelDiscord(self, duels)
         results = ResultsService(daily.database)
         self.ranking_posts = DailyRankingPosts(self, daily.database, results)
@@ -65,6 +73,8 @@ class MotusBot(discord.Client):
         commands = await self.tree.sync(guild=self.test_guild)
         scope = f"serveur de test {self.test_guild.id}" if self.test_guild else "portée globale"
         logger.info("Commandes Discord synchronisées (%s, %d).", scope, len(commands))
+        if self.admin_guild is not None and self.admin_guild != self.test_guild:
+            await self.tree.sync(guild=self.admin_guild)
 
     async def on_ready(self) -> None:
         logger.info("Motus est connecté à Discord.")
@@ -76,6 +86,15 @@ class MotusBot(discord.Client):
             self._ranking_updates.start()
         if not self._weekly_ranking_announcements.is_running():
             self._weekly_ranking_announcements.start()
+        if not self._maintenance_announcements.is_running():
+            self._maintenance_announcements.start()
+
+    @tasks.loop(seconds=10)
+    async def _maintenance_announcements(self) -> None:
+        try:
+            await publish_maintenance_announcements(self, self.database)
+        except OperationalError:
+            logger.exception("Impossible de synchroniser les annonces de maintenance avec SQLite.")
 
     @tasks.loop(seconds=3)
     async def _ranking_updates(self) -> None:
@@ -112,4 +131,5 @@ class MotusBot(discord.Client):
         self._daily_announcements.cancel()
         self._ranking_updates.cancel()
         self._weekly_ranking_announcements.cancel()
+        self._maintenance_announcements.cancel()
         await super().close()

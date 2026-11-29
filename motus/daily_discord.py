@@ -150,6 +150,8 @@ async def open_daily(interaction: discord.Interaction, service: DailyService) ->
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
         board = await service.open(interaction.user.id)
+    except DailyGameError as error:
+        await interaction.edit_original_response(content=str(error))
     except OperationalError:
         logger.exception("Lecture SQLite impossible pour la partie quotidienne.")
         await interaction.edit_original_response(content=_DATABASE_ERROR)

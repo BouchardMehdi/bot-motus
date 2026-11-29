@@ -12,6 +12,7 @@ from aiosqlite import Connection
 from .daily import DailyService
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon, SolutionFilters
+from . import maintenance
 
 PAGE_SIZE = 7
 MIN_LETTERS, MAX_LETTERS, MAX_ATTEMPTS = 4, 10, 30
@@ -193,6 +194,8 @@ class TrainingService:
         self, connection: Connection, user_id: int, options: TrainingOptions, now: datetime,
         *, previous_key: str | None = None,
     ) -> TrainingBoard:
+        if await maintenance.is_active(connection):
+            raise TrainingError(maintenance.MESSAGE)
         daily_key = await self._daily.current_solution_key(connection, now=now)
         rules = options.rules
         candidates = [
