@@ -14,7 +14,7 @@ from motus.weekly_ranking_discord import WeeklyRankingPosts, weekly_ranking_comm
 async def test_weekly_command_displays_a_selected_week_publicly():
     service = Mock(spec=ResultsService)
     monday = date(2026, 11, 23)
-    service.weekly_ranking.return_value = WeeklyRankingPage(monday, 0, (WeeklyPlayer(456, 1, 3, 2),), False)
+    service.weekly_ranking.return_value = WeeklyRankingPage(monday, 0, (WeeklyPlayer(456, 1, (1, 2, None)),), False)
     interaction = Mock(spec=discord.Interaction)
     interaction.response = Mock(spec=discord.InteractionResponse)
     interaction.user = discord.Object(id=123)
@@ -26,7 +26,8 @@ async def test_weekly_command_displays_a_selected_week_publicly():
     interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
     response = interaction.edit_original_response.await_args.kwargs
     assert "Du 23/11/2026 au 29/11/2026" in response["embed"].description
-    assert "**1.** <@456> · **3** au total · 2 jours classés" in response["embed"].description
+    assert "**1.** <@456>\nLun. 1er · Mar. 2e · Mer. pas classé · Jeu. à venir" in response["embed"].description
+    assert response["embed"].footer.text is None
     assert response["allowed_mentions"].users is False
 
 
@@ -50,7 +51,9 @@ async def test_weekly_publication_uses_paris_midnight_and_retries_durably(tmp_pa
     client.get_partial_messageable.side_effect = {119: panel, 205: fallback}.__getitem__
     service = Mock(spec=ResultsService)
     start = date(2026, 11, 23)
-    service.weekly_ranking.return_value = WeeklyRankingPage(start, 0, (WeeklyPlayer(456, 1, 3, 2),), True)
+    service.weekly_ranking.return_value = WeeklyRankingPage(
+        start, 0, (WeeklyPlayer(456, 1, (1, 2, None, None, None, None, None)),), True,
+    )
     publisher = WeeklyRankingPosts(client, database, service)
     midnight = datetime(2026, 11, 29, 23, tzinfo=UTC)
 
@@ -61,6 +64,7 @@ async def test_weekly_publication_uses_paris_midnight_and_retries_durably(tmp_pa
     fallback.send.assert_awaited_once()
     service.weekly_ranking.assert_awaited_once_with(start)
     message = panel.send.await_args.kwargs
+    assert "Dim. pas classé" in message["embed"].description
     assert message["view"].is_persistent()
     assert message["view"].children[0].custom_id == "motus:weekly:2026-11-23"
 

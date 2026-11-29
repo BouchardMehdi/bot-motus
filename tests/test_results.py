@@ -93,14 +93,17 @@ async def test_weekly_ranking_sums_daily_ranks_with_last_place_for_missing_days(
 
     ranking = await results.weekly_ranking()
     assert ranking.monday == date(2026, 11, 23)
-    assert [(entry.player_id, entry.rank, entry.total_places, entry.ranked_days) for entry in ranking.entries] == [
-        (101, 1, 3, 1), (202, 1, 3, 2), (303, 3, 5, 1), (404, 3, 5, 1),
+    assert [(entry.player_id, entry.rank, entry.daily_positions) for entry in ranking.entries] == [
+        (101, 1, (1, None, None)), (202, 1, (2, 1, None)), (303, 3, (3, None, None)), (404, 3, (None, 2, None)),
     ]
 
     clock[0] = datetime(2026, 11, 30, 0, tzinfo=UTC)
     await play(daily, 505, "POMME")
     assert [entry.player_id for entry in (await results.weekly_ranking()).entries] == [505]
-    assert (await results.weekly_ranking(date(2026, 11, 29))).entries == ranking.entries
+    previous = await results.weekly_ranking(date(2026, 11, 29))
+    assert [(entry.player_id, entry.rank, entry.daily_positions) for entry in previous.entries] == [
+        (entry.player_id, entry.rank, entry.daily_positions + (None,) * 4) for entry in ranking.entries
+    ]
     with pytest.raises(ResultsError, match="pas encore commencé"):
         await results.weekly_ranking(date(2026, 12, 7))
 

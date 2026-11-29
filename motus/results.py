@@ -72,8 +72,7 @@ class RankingPage:
 class WeeklyPlayer:
     player_id: int
     rank: int
-    total_places: int
-    ranked_days: int
+    daily_positions: tuple[int | None, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,16 +153,17 @@ class ResultsService:
         # Tous les joueurs partent de la somme des dernières places. Chaque victoire remplace une de ces places.
         last_places = 0
         improvements: Counter[int] = Counter()
-        ranked_days: Counter[int] = Counter()
-        for _, games in groupby(rows, key=lambda row: row["day"]):
+        positions_by_player: dict[int, dict[str, int]] = defaultdict(dict)
+        for day_key, games in groupby(rows, key=lambda row: row["day"]):
             ranks = list(_daily_ranks(games))
             last = ranks[-1].rank
             last_places += last
             for entry in ranks:
                 improvements[entry.player_id] += last - entry.rank
-                ranked_days[entry.player_id] += 1
+                positions_by_player[entry.player_id][day_key] = entry.rank
 
         totals = sorted((last_places - improvement, player_id) for player_id, improvement in improvements.items())
+        day_keys = [(monday + timedelta(days=index)).isoformat() for index in range((end - monday).days)]
         offset = page * _WEEKLY_PAGE_SIZE
         entries = []
         previous_total = None
@@ -173,7 +173,8 @@ class ResultsService:
                 rank = position
                 previous_total = total
             if position > offset:
-                entries.append(WeeklyPlayer(player_id, rank, total, ranked_days[player_id]))
+                daily_positions = tuple(positions_by_player[player_id].get(day_key) for day_key in day_keys)
+                entries.append(WeeklyPlayer(player_id, rank, daily_positions))
         return WeeklyRankingPage(monday, page, tuple(entries), len(totals) > offset + _WEEKLY_PAGE_SIZE)
 
     async def results(self, day: date | None = None, *, page: int = 0) -> ResultsPage:

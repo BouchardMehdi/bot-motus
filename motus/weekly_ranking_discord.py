@@ -15,25 +15,31 @@ from .results import ResultsError, ResultsService, WeeklyRankingPage, week_start
 
 logger = logging.getLogger(__name__)
 _DATABASE_ERROR = "Le classement hebdomadaire est momentanément indisponible."
+_WEEKDAYS = ("Lun.", "Mar.", "Mer.", "Jeu.", "Ven.", "Sam.", "Dim.")
+
+
+def _position_label(position: int | None) -> str:
+    if position is None:
+        return "pas classé"
+    return "1er" if position == 1 else f"{position}e"
 
 
 def weekly_embed(page: WeeklyRankingPage) -> discord.Embed:
     sunday = page.monday + timedelta(days=6)
-    lines = [
-        f"**{entry.rank}.** <@{entry.player_id}> · **{entry.total_places}** au total · "
-        f"{entry.ranked_days} {'jour classé' if entry.ranked_days == 1 else 'jours classés'}"
-        for entry in page.entries
-    ]
+    lines = []
+    for entry in page.entries:
+        labels = [_position_label(position) for position in entry.daily_positions]
+        labels.extend(["à venir"] * (len(_WEEKDAYS) - len(labels)))
+        summary = " · ".join(f"{day} {label}" for day, label in zip(_WEEKDAYS, labels, strict=True))
+        lines.append(f"**{entry.rank}.** <@{entry.player_id}>\n{summary}")
     embed = discord.Embed(
         title="Classement hebdomadaire Motus",
         description=f"**Du {page.monday:%d/%m/%Y} au {sunday:%d/%m/%Y}**\n\n"
-                    + ("\n".join(lines) or "Aucun joueur classé cette semaine."),
+                    + ("\n\n".join(lines) or "Aucun joueur classé cette semaine."),
         color=0x5865F2,
     )
-    footer = "Somme des places quotidiennes · Le plus petit total l’emporte."
     if page.index or page.has_next:
-        footer = f"Page {page.index + 1} · {footer}"
-    embed.set_footer(text=footer)
+        embed.set_footer(text=f"Page {page.index + 1}")
     return embed
 
 
