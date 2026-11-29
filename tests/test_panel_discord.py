@@ -28,7 +28,7 @@ def make_panel(database=None):
 
 
 @pytest.mark.asyncio
-async def test_consult_menu_opens_daily_ranking_without_pinging_players():
+async def test_consult_menu_publishes_daily_ranking_without_pinging_players():
     ui = make_panel()
     day = date(2026, 11, 29)
     ui.results.ranking.return_value = RankingPage(day, 0, (RankedPlayer(456, 1, 2, timedelta(seconds=9)),), False)
@@ -39,9 +39,11 @@ async def test_consult_menu_opens_daily_ranking_without_pinging_players():
     await view.select.callback(interaction)
 
     ui.results.ranking.assert_awaited_once_with(None)
-    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
     reply = interaction.edit_original_response.await_args.kwargs
-    assert "**1.** <@456> · 2 essais · 9 s" in reply["embed"].description
+    field = reply["embed"].fields[0]
+    assert field.inline and field.name == "#1 · 2/7 essais"
+    assert field.value.startswith("<@456>\n") and field.value.endswith("\n*9 s*")
     assert reply["allowed_mentions"].users is False
 
 
