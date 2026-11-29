@@ -37,6 +37,7 @@ async def run_bot(settings: Settings) -> None:
     async with MotusBot(
         daily, settings.test_guild_id, training=TrainingService(daily, lexicon), duels=DuelService(daily, lexicon),
         admin_guild_id=settings.admin_guild_id, admin_user_id=settings.admin_user_id,
+        feedback_channel_id=settings.feedback_channel_id,
     ) as bot:
         await bot.start(settings.token)
 

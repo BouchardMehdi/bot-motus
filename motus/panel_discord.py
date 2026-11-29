@@ -233,7 +233,8 @@ def help_command(ui: PanelDiscord) -> app_commands.Command:
         await interaction.response.send_message(
             "Bienvenue sur **Motus** ! Ouvre le panneau Motus du serveur pour jouer avec les boutons.\n"
             "Raccourcis · `/motus` · `/entrainement` · `/duel creer` · `/profil` · `/resultats` · `/classement` · "
-            "`/classement_hebdo` · `/historique` · `/regles`",
+            "`/classement_hebdo` · `/historique` · `/regles`\n"
+            "Une idée ou un problème avec le bot ? Utilise `/suggestion` ou `/signalement`.",
             ephemeral=True, view=view,
         )
 

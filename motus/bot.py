@@ -11,6 +11,7 @@ from .daily import DailyService
 from .daily_discord import daily_command
 from .duel import DuelService
 from .duel_discord import DuelButton, DuelDiscord, duel_commands
+from .feedback_discord import feedback_commands
 from .grid_tiles import GridTiles
 from .history import HistoryService
 from .history_discord import history_command
@@ -31,6 +32,7 @@ class MotusBot(discord.Client):
     def __init__(
         self, daily: DailyService, test_guild_id: int | None = None, *, training: TrainingService, duels: DuelService,
         admin_guild_id: int | None = None, admin_user_id: int | None = None,
+        feedback_channel_id: int | None = None,
     ) -> None:
         super().__init__(intents=discord.Intents.none())
         self.tree = app_commands.CommandTree(self)
@@ -59,6 +61,8 @@ class MotusBot(discord.Client):
         self.tree.add_command(history_command(history))
         self.tree.add_command(training_command(training))
         self.tree.add_command(duel_commands(self.duel_ui))
+        for command in feedback_commands(feedback_channel_id):
+            self.tree.add_command(command)
 
     async def setup_hook(self) -> None:
         self.add_dynamic_items(DuelButton, MotusPanelButton, PublicRankingButton, PublicWeeklyRankingButton)

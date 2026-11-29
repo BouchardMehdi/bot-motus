@@ -30,6 +30,7 @@ def test_environment_settings_keep_token_out_of_repr(monkeypatch):
     monkeypatch.setenv("DISCORD_TOKEN", "token-fictif")
     monkeypatch.setenv("DISCORD_TEST_GUILD_ID", "123456789012345678")
     monkeypatch.setenv("LOG_LEVEL", "debug")
+    monkeypatch.setenv("DISCORD_FEEDBACK_CHANNEL_ID", "987654321098765432")
 
     settings = Settings.from_environment()
 
@@ -37,6 +38,7 @@ def test_environment_settings_keep_token_out_of_repr(monkeypatch):
     assert "token-fictif" not in repr(settings)
     assert settings.test_guild_id == 123456789012345678
     assert settings.log_level == "DEBUG"
+    assert settings.feedback_channel_id == 987654321098765432
 
 
 def test_admin_configuration_requires_both_discord_ids(monkeypatch):
@@ -69,7 +71,7 @@ async def test_command_sync(monkeypatch, guild_id, daily_service):
         sync.assert_awaited_once_with(guild=guild)
         commands = {command.name for command in bot.tree.get_commands(guild=guild)}
         assert {"aide", "regles", "motus", "profil", "resultats", "classement", "classement_hebdo",
-                "historique", "entrainement", "duel"} <= commands
+                "historique", "entrainement", "duel", "suggestion", "signalement"} <= commands
         assert not bot.intents.message_content
 
 
