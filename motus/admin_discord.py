@@ -9,12 +9,14 @@ from discord import app_commands
 
 from . import maintenance
 from .database import Database
+from .feedback_discord import show_feedback
 
 logger = logging.getLogger(__name__)
 
 
 def admin_commands(
     database: Database, guild_id: int, user_id: int, shutdown: Callable[[], Awaitable[None]],
+    *, feedback_channel_id: int | None = None,
 ) -> app_commands.Group:
     admin = app_commands.Group(name="admin", description="Administre l’instance Motus.", guild_only=True)
     settings = app_commands.Group(name="maintenance", description="Gère la maintenance de Motus.", parent=admin)
@@ -75,6 +77,16 @@ def admin_commands(
         )
         logger.info("Arrêt de Motus demandé depuis le serveur d’administration.")
         await shutdown()
+
+    @admin.command(name="suggestions", description="Consulte les suggestions envoyées à Motus.")
+    async def suggestions(interaction: discord.Interaction) -> None:
+        if await authorized(interaction):
+            await show_feedback(interaction, feedback_channel_id, report=False)
+
+    @admin.command(name="signalements", description="Consulte les problèmes signalés à Motus.")
+    async def signalements(interaction: discord.Interaction) -> None:
+        if await authorized(interaction):
+            await show_feedback(interaction, feedback_channel_id, report=True)
 
     return admin
 

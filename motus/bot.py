@@ -42,7 +42,9 @@ class MotusBot(discord.Client):
         self.admin_guild = None
         if admin_guild_id is not None and admin_user_id is not None:
             self.admin_guild = discord.Object(id=admin_guild_id)
-            commands = admin_commands(self.database, admin_guild_id, admin_user_id, self.close)
+            commands = admin_commands(
+                self.database, admin_guild_id, admin_user_id, self.close, feedback_channel_id=feedback_channel_id,
+            )
             self.tree.add_command(commands, guild=self.admin_guild)
         self.duel_ui = DuelDiscord(self, duels)
         results = ResultsService(daily.database)

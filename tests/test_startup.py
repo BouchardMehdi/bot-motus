@@ -93,7 +93,8 @@ async def test_admin_sync_only_targets_the_configured_guild(monkeypatch, daily_s
             expected.append(call(guild=admin_guild))
         assert sync.await_args_list == expected
         assert bot.tree.get_command("admin") is None
-        assert bot.tree.get_command("admin", guild=admin_guild) is not None
+        admin = bot.tree.get_command("admin", guild=admin_guild)
+        assert {"suggestions", "signalements"} <= {command.name for command in admin.commands}
         assert bot.tree.get_command("admin", guild=discord.Object(id=20)) is None
 
 
