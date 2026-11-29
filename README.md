@@ -79,7 +79,7 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 
 ## Consulter les résultats, le classement et l’historique
 
-**`/classement`** ou **Consulter → Classement** affiche les joueurs qui ont trouvé le Mot du jour, tous serveurs confondus. Le nombre d’essais passe en premier, puis la durée exacte depuis la première ouverture de la grille. Deux scores identiques partagent le même rang. L’option **jour** de `/classement` permet de consulter une date passée.
+**`/classement`** ou **Consulter → Classement** affiche publiquement dans le salon les joueurs qui ont trouvé le Mot du jour, tous serveurs confondus. Le nombre d’essais passe en premier, puis la durée exacte depuis la première ouverture de la grille. Deux scores identiques partagent le même rang. L’option **jour** de `/classement` permet de consulter une date passée.
 
 Chaque carte montre jusqu’à quatre mini-grilles, avec le rang, les essais et le temps. Les cases des essais inutilisés restent sombres. Les lettres des propositions sont masquées dans le classement.
 

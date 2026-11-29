@@ -186,13 +186,13 @@ async def _edit_page(interaction: discord.Interaction, service: ResultsService, 
 
 
 async def show_ranking(interaction: discord.Interaction, service: ResultsService, *, jour: str | None = None) -> None:
-    await interaction.response.defer(ephemeral=True, thinking=True)
     try:
         day = datetime.strptime(jour.strip(), "%d/%m/%Y").date() if jour is not None else None
     except ValueError:
-        await interaction.edit_original_response(content="Saisis la date au format JJ/MM/AAAA.")
+        await interaction.response.send_message("Saisis la date au format JJ/MM/AAAA.", ephemeral=True)
         return
 
+    await interaction.response.defer(ephemeral=False, thinking=True)
     try:
         page = await service.ranking(day)
     except ResultsError as error:
