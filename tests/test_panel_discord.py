@@ -10,9 +10,9 @@ from motus.database import Database
 from motus.duel_discord import DuelDiscord
 from motus.game import DAILY_RULES, GameRules, GameStatus
 from motus.history import HistoryService
-from motus.panel_discord import MotusPanelButton, PanelDiscord, game_panel, help_command
+from motus.panel_discord import ConsultView, MotusPanelButton, PanelDiscord, game_panel, help_command
 from motus.profile import ProfileService
-from motus.results import ResultsPage, ResultsService
+from motus.results import RankedPlayer, RankingPage, ResultsPage, ResultsService
 from motus.results_discord import show_daily_results
 from motus.training import Difficulty, TrainingBoard, TrainingOptions, TrainingService
 from motus.training_discord import training_menu
@@ -25,6 +25,24 @@ def make_panel(database=None):
     daily.database = database
     return PanelDiscord(client, daily, Mock(spec=TrainingService), Mock(spec=DuelDiscord),
                         Mock(spec=ProfileService), Mock(spec=ResultsService), Mock(spec=HistoryService))
+
+
+@pytest.mark.asyncio
+async def test_consult_menu_opens_daily_ranking_without_pinging_players():
+    ui = make_panel()
+    day = date(2026, 11, 29)
+    ui.results.ranking.return_value = RankingPage(day, 0, (RankedPlayer(456, 1, 2, timedelta(seconds=9)),), False)
+    interaction = interaction_for()
+    view = ConsultView(ui, interaction.user.id)
+    view.select._values = ["ranking"]
+
+    await view.select.callback(interaction)
+
+    ui.results.ranking.assert_awaited_once_with(None)
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    reply = interaction.edit_original_response.await_args.kwargs
+    assert "**1.** <@456> · 2 essais · 9 s" in reply["embed"].description
+    assert reply["allowed_mentions"].users is False
 
 
 def interaction_for(user=123, *, admin=False):

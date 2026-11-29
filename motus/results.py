@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from sqlite3 import Row
 
 from .daily import PARIS
@@ -45,6 +45,22 @@ class ResultGrid:
     solution: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class RankedPlayer:
+    player_id: int
+    rank: int
+    attempts: int
+    duration: timedelta
+
+
+@dataclass(frozen=True, slots=True)
+class RankingPage:
+    day: date
+    index: int
+    entries: tuple[RankedPlayer, ...]
+    has_next: bool
+
+
 class ResultsService:
     def __init__(self, database: Database, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self._database = database
@@ -52,6 +68,38 @@ class ResultsService:
 
     def _today(self) -> date:
         return self._clock().astimezone(PARIS).date()
+
+    async def ranking(self, day: date | None = None, *, page: int = 0) -> RankingPage:
+        today = self._today()
+        day = today if day is None else day
+        if day > today:
+            raise ResultsError("Cette journée n’a pas encore commencé.")
+
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                """SELECT game.user_id, game.started_at, game.finished_at,
+                    (SELECT COUNT(*) FROM daily_attempts WHERE day_id = game.day_id AND user_id = game.user_id) AS attempts
+                FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
+                WHERE puzzle.day = ? AND game.status = 'won'""",
+                (day.isoformat(),),
+            )
+        scores = sorted((
+            row["attempts"], datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"]),
+            int(row["user_id"]),
+        ) for row in rows)
+
+        offset = page * _PAGE_SIZE
+        entries = []
+        previous_score = None
+        rank = 0
+        for position, (attempts, duration, player_id) in enumerate(scores[:offset + _PAGE_SIZE], 1):
+            score = attempts, duration
+            if score != previous_score:
+                rank = position
+                previous_score = score
+            if position > offset:
+                entries.append(RankedPlayer(player_id, rank, attempts, duration))
+        return RankingPage(day, page, tuple(entries), len(scores) > offset + _PAGE_SIZE)
 
     async def results(self, day: date | None = None, *, page: int = 0) -> ResultsPage:
         today = self._today()

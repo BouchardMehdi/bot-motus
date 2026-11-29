@@ -51,7 +51,7 @@ async def test_command_sync(monkeypatch, guild_id, daily_service):
         guild = discord.Object(id=guild_id) if guild_id is not None else None
         sync.assert_awaited_once_with(guild=guild)
         commands = {command.name for command in bot.tree.get_commands(guild=guild)}
-        assert {"aide", "regles", "motus", "profil", "resultats", "historique", "entrainement", "duel"} <= commands
+        assert {"aide", "regles", "motus", "profil", "resultats", "classement", "historique", "entrainement", "duel"} <= commands
         assert not bot.intents.message_content
 
 

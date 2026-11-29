@@ -32,6 +32,47 @@ async def play(daily, player, *words):
 
 
 @pytest.mark.asyncio
+async def test_daily_ranking_orders_by_attempts_then_elapsed_time_and_ignores_unfinished_games(services):
+    daily, results, clock = services
+    clock[0] = clock[0].replace(hour=12, minute=0)
+    started = clock[0]
+    slow = await daily.open(101)
+    pending = await daily.open(999)
+    clock[0] = started + timedelta(seconds=40)
+    fast = await daily.open(202)
+    await daily.open(303)
+    clock[0] += timedelta(seconds=9)
+    assert (await daily.play(202, "POMME", day=fast.day, attempts_seen=0)).status is GameStatus.WON
+    assert (await daily.play(303, "POMME", day=fast.day, attempts_seen=0)).status is GameStatus.WON
+    await play(daily, 404, "TABLE", "POMME")
+    await play(daily, 505, *("TABLE",) * 7)
+    clock[0] = started + timedelta(seconds=100)
+    await daily.open(101)
+    assert (await daily.play(101, "POMME", day=slow.day, attempts_seen=0)).status is GameStatus.WON
+    assert await daily.open(999) == pending
+
+    page = await results.ranking()
+    assert [(entry.player_id, entry.rank, entry.attempts, entry.duration.total_seconds()) for entry in page.entries] == [
+        (202, 1, 1, 9), (303, 1, 1, 9), (101, 3, 1, 100), (404, 4, 2, 0),
+    ]
+    assert (await results.ranking(slow.day)).entries == page.entries
+    with pytest.raises(ResultsError, match="pas encore commencé"):
+        await results.ranking(slow.day + timedelta(days=1))
+
+
+@pytest.mark.asyncio
+async def test_daily_ranking_keeps_tied_ranks_across_pages(services):
+    daily, results, _ = services
+    for player in range(101, 110):
+        await play(daily, player, "POMME")
+    first = await results.ranking()
+    second = await results.ranking(page=1)
+    assert first.has_next and not second.has_next
+    assert [entry.player_id for entry in (*first.entries, *second.entries)] == list(range(101, 110))
+    assert second.entries[0].rank == 1
+
+
+@pytest.mark.asyncio
 async def test_current_day_permissions_and_release_at_midnight(services):
     daily, results, clock = services
     winner = await play(daily, 123, "TABLE", "POMME")

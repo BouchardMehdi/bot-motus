@@ -16,6 +16,7 @@ from .history_discord import history_command
 from .panel_discord import MotusPanelButton, PanelDiscord, help_command, rules_command
 from .profile import ProfileService
 from .profile_discord import profile_command
+from .ranking_discord import DailyRankingPosts, PublicRankingButton, ranking_command
 from .results import ResultsService
 from .results_discord import results_command
 from .training import TrainingService
@@ -34,6 +35,7 @@ class MotusBot(discord.Client):
         self.test_guild = discord.Object(id=test_guild_id) if test_guild_id else None
         self.duel_ui = DuelDiscord(self, duels)
         results = ResultsService(daily.database)
+        self.ranking_posts = DailyRankingPosts(self, daily.database, results)
         history = HistoryService(daily.database, results, training, duels)
         profiles = ProfileService(daily.database)
         self.panel_ui = PanelDiscord(self, daily, training, self.duel_ui, profiles, results, history)
@@ -42,12 +44,13 @@ class MotusBot(discord.Client):
         self.tree.add_command(daily_command(daily))
         self.tree.add_command(profile_command(profiles, training, duels))
         self.tree.add_command(results_command(results))
+        self.tree.add_command(ranking_command(results))
         self.tree.add_command(history_command(history))
         self.tree.add_command(training_command(training))
         self.tree.add_command(duel_commands(self.duel_ui))
 
     async def setup_hook(self) -> None:
-        self.add_dynamic_items(DuelButton, MotusPanelButton)
+        self.add_dynamic_items(DuelButton, MotusPanelButton, PublicRankingButton)
         if self.application_id is not None:
             try:
                 self.grid_tiles = GridTiles(await self.fetch_application_emojis())
@@ -66,6 +69,15 @@ class MotusBot(discord.Client):
             self._duel_updates.start()
         if not self._daily_announcements.is_running():
             self._daily_announcements.start()
+        if not self._ranking_updates.is_running():
+            self._ranking_updates.start()
+
+    @tasks.loop(seconds=3)
+    async def _ranking_updates(self) -> None:
+        try:
+            await self.ranking_posts.sync()
+        except OperationalError:
+            logger.exception("Impossible de synchroniser les classements publics avec SQLite.")
 
     @tasks.loop(minutes=1)
     async def _daily_announcements(self) -> None:
@@ -86,4 +98,5 @@ class MotusBot(discord.Client):
     async def close(self) -> None:
         self._duel_updates.cancel()
         self._daily_announcements.cancel()
+        self._ranking_updates.cancel()
         await super().close()

@@ -62,7 +62,10 @@ class DailyService:
             game = await self._game(connection, puzzle, player)
             return self._board(puzzle, day, game)
 
-    async def play(self, user_id: int, word: str, *, day: date, attempts_seen: int) -> DailyBoard:
+    async def play(
+        self, user_id: int, word: str, *, day: date, attempts_seen: int,
+        guild_id: int | None = None, channel_id: int | None = None,
+    ) -> DailyBoard:
         async with self.database.transaction() as connection:
             now = self._clock().astimezone(UTC)
             self._day(now, day)
@@ -85,6 +88,17 @@ class DailyService:
                 await connection.execute(
                     """UPDATE daily_games SET status = ?, finished_at = ? WHERE day_id = ? AND user_id = ?""",
                     (game.status.value, timestamp, puzzle["id"], player),
+                )
+                if guild_id is not None and channel_id is not None:
+                    guild = str(guild_id)
+                    await connection.execute(
+                        """INSERT INTO daily_ranking_posts (day, guild_id, channel_id)
+                        VALUES (?, ?, COALESCE((SELECT channel_id FROM motus_panels WHERE guild_id = ?), ?))
+                        ON CONFLICT (day, guild_id) DO NOTHING""",
+                        (day.isoformat(), guild, guild, str(channel_id)),
+                    )
+                await connection.execute(
+                    "UPDATE daily_ranking_posts SET revision = revision + 1 WHERE day = ?", (day.isoformat(),),
                 )
             return self._board(puzzle, day, game)
 

@@ -20,6 +20,8 @@ def make_board(words=()):
 def interaction_for(user_id):
     interaction = Mock(spec=discord.Interaction)
     interaction.user = discord.Object(id=user_id)
+    interaction.guild_id = 10
+    interaction.channel_id = 20
     interaction.response = Mock(spec=discord.InteractionResponse)
     interaction.followup = Mock(spec=discord.Webhook)
     interaction.edit_original_response = AsyncMock()
@@ -101,7 +103,7 @@ async def test_modal_handles_invalid_word_before_updating_same_grid():
     modal = GuessModal(view)
     modal.word = Mock(value="POMME")
     await modal.on_submit(second)
-    service.play.assert_awaited_with(123, "POMME", day=initial.day, attempts_seen=0)
+    service.play.assert_awaited_with(123, "POMME", day=initial.day, attempts_seen=0, guild_id=10, channel_id=20)
     updated = second.edit_original_response.await_args.kwargs["view"]
     assert updated.board.status is GameStatus.WON
     assert updated.guess.disabled
