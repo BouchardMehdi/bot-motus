@@ -15,6 +15,7 @@ from .daily import PARIS, DailyService
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon
 from .training import PAGE_SIZE, Difficulty, TrainingOptions
+from . import maintenance
 
 LOBBY_TIMEOUT = timedelta(minutes=15)
 MAX_PLAYERS = 20
@@ -135,6 +136,8 @@ class DuelService:
 
     async def create(self, guild: int, channel: int, owner: int) -> DuelPanel:
         async with self._database.transaction() as connection:
+            if await maintenance.is_active(connection):
+                raise DuelError(maintenance.MESSAGE)
             now = self._now()
             await self._expire_due(connection, now)
             existing = await connection.execute_fetchall(
@@ -283,6 +286,8 @@ class DuelService:
             row = await self._duel(connection, guild, number, now)
             _require_waiting(row)
             _require_owner(row, user)
+            if await maintenance.is_active(connection):
+                raise DuelError(maintenance.MESSAGE)
             if len(await self._players(connection, number)) < 2:
                 raise DuelError("Il faut au moins deux joueurs pour lancer le duel.")
             options = _options(row)

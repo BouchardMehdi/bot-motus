@@ -43,6 +43,14 @@ docker compose logs -f bot
 
 Lorsque les journaux indiquent que Motus est connecté, essayer `/motus` sur le serveur. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
 
+## Administrer Motus depuis Discord
+
+Dans `.env`, renseigner `DISCORD_ADMIN_GUILD_ID` avec l’identifiant du serveur d’administration et `DISCORD_ADMIN_USER_ID` avec l’identifiant du compte autorisé. Redémarrer le bot pour synchroniser `/admin` sur ce serveur. Lorsque les deux champs sont vides, les commandes d’administration sont désactivées.
+
+- **`/admin maintenance activer`** suspend les nouvelles parties sur tous les serveurs. Les joueurs peuvent reprendre une partie déjà ouverte, terminer un duel en cours et consulter les classements. L’état est conservé dans SQLite.
+- **`/admin maintenance statut`** affiche l’état de la maintenance. **`/admin maintenance desactiver`** rouvre les nouvelles parties.
+- **`/admin arret confirmer:Oui`** déconnecte et arrête l’instance entière. Pour la relancer, utiliser `python -m motus` en local ou `docker compose up -d` sur l’hébergement. Docker relance le bot après une erreur. Après un arrêt volontaire ou un redémarrage du service Docker, relancer le conteneur avec Compose.
+
 ## Installer le panneau de jeu
 
 1. Dans un salon comme `#motus`, lancer `/aide` avec la permission **Gérer le serveur**. Motus doit pouvoir voir le salon, envoyer des messages, intégrer des liens et lire l’historique.

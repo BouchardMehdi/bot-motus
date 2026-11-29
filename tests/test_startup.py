@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import discord
 import pytest
@@ -39,6 +39,23 @@ def test_environment_settings_keep_token_out_of_repr(monkeypatch):
     assert settings.log_level == "DEBUG"
 
 
+def test_admin_configuration_requires_both_discord_ids(monkeypatch):
+    monkeypatch.setenv("DISCORD_TOKEN", "token-fictif")
+    monkeypatch.setenv("DISCORD_ADMIN_GUILD_ID", "10")
+    monkeypatch.setenv("DISCORD_ADMIN_USER_ID", "")
+
+    with pytest.raises(ConfigurationError, match="ensemble"):
+        Settings.from_environment()
+
+    monkeypatch.setenv("DISCORD_ADMIN_USER_ID", "invalide")
+    with pytest.raises(ConfigurationError, match="DISCORD_ADMIN_USER_ID"):
+        Settings.from_environment()
+
+    monkeypatch.setenv("DISCORD_ADMIN_USER_ID", "100")
+    settings = Settings.from_environment()
+    assert (settings.admin_guild_id, settings.admin_user_id) == (10, 100)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("guild_id", [None, 123456789012345678])
 async def test_command_sync(monkeypatch, guild_id, daily_service):
@@ -54,6 +71,28 @@ async def test_command_sync(monkeypatch, guild_id, daily_service):
         assert {"aide", "regles", "motus", "profil", "resultats", "classement", "classement_hebdo",
                 "historique", "entrainement", "duel"} <= commands
         assert not bot.intents.message_content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("test_guild_id", [None, 10, 20])
+async def test_admin_sync_only_targets_the_configured_guild(monkeypatch, daily_service, test_guild_id):
+    async with MotusBot(
+        daily_service, test_guild_id, training=Mock(spec=TrainingService), duels=Mock(spec=DuelService),
+        admin_guild_id=10, admin_user_id=100,
+    ) as bot:
+        sync = AsyncMock(return_value=[])
+        monkeypatch.setattr(bot.tree, "sync", sync)
+        await bot.setup_hook()
+
+        test_guild = discord.Object(id=test_guild_id) if test_guild_id is not None else None
+        admin_guild = discord.Object(id=10)
+        expected = [call(guild=test_guild)]
+        if test_guild != admin_guild:
+            expected.append(call(guild=admin_guild))
+        assert sync.await_args_list == expected
+        assert bot.tree.get_command("admin") is None
+        assert bot.tree.get_command("admin", guild=admin_guild) is not None
+        assert bot.tree.get_command("admin", guild=discord.Object(id=20)) is None
 
 
 @pytest.mark.asyncio

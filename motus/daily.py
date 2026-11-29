@@ -12,6 +12,7 @@ from aiosqlite import Connection
 from .database import Database
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, normalize_word
 from .lexicon import Lexicon
+from . import maintenance
 
 PARIS = ZoneInfo("Europe/Paris")
 
@@ -54,6 +55,12 @@ class DailyService:
             day = self._day(now, expected_day)
             puzzle = await self._puzzle(connection, day)
             player = str(user_id)
+            if await maintenance.is_active(connection):
+                existing = await connection.execute_fetchall(
+                    "SELECT 1 FROM daily_games WHERE day_id = ? AND user_id = ?", (puzzle["id"], player),
+                )
+                if not existing:
+                    raise DailyGameError(maintenance.MESSAGE)
             await connection.execute(
                 """INSERT INTO daily_games (day_id, user_id, status, started_at)
                 VALUES (?, ?, 'in_progress', ?) ON CONFLICT (day_id, user_id) DO NOTHING""",

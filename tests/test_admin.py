@@ -1,0 +1,99 @@
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, Mock
+
+import discord
+import pytest
+
+from motus.admin_discord import admin_commands
+from motus.daily import DailyGameError, DailyService
+from motus.database import Database
+from motus.duel import DuelError, DuelService
+from motus.game import GameStatus
+from motus.lexicon import Analysis, Entry, Lexicon
+from motus.training import TrainingError, TrainingService
+
+
+def interaction(guild_id=10, user_id=100):
+    request = Mock(spec=discord.Interaction)
+    request.guild_id = guild_id
+    request.user = discord.Object(id=user_id)
+    request.response = Mock(spec=discord.InteractionResponse)
+    return request
+
+
+@pytest.mark.asyncio
+async def test_shutdown_needs_the_admin_guild_account_and_confirmation(tmp_path):
+    shutdown = AsyncMock()
+    group = admin_commands(Database(tmp_path / "motus.db"), 10, 100, shutdown)
+    stop = group.get_command("arret").callback
+
+    for request in (interaction(guild_id=20), interaction(user_id=200), interaction(guild_id=None)):
+        await stop(request, confirmer=True)
+        request.response.send_message.assert_awaited_once_with(
+            "Cette commande est réservée au compte d’administration.", ephemeral=True,
+        )
+    await stop(interaction(), confirmer=False)
+    shutdown.assert_not_awaited()
+
+    request = interaction()
+    shutdown.side_effect = lambda: request.response.send_message.assert_awaited_once()
+    await stop(request, confirmer=True)
+    shutdown.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_maintenance_persists_and_only_blocks_new_games(tmp_path):
+    path = tmp_path / "motus.db"
+    database = Database(path)
+    await database.initialize()
+    clock = lambda: datetime(2026, 11, 29, 12, tzinfo=UTC)
+    lexicon = Lexicon(
+        [Entry(word, 1, (Analysis(word, "NOM"),)) for word in ("pomme", "table")],
+        daily_exclusions=("table",),
+    )
+    daily = DailyService(database, lexicon, clock=clock)
+    training = TrainingService(daily, lexicon, clock=clock)
+    duels = DuelService(daily, lexicon, clock=clock)
+    daily_board = await daily.open(1)
+    training_board = await training.open(1)
+    running = await duels.create(10, 11, 1)
+    await duels.join(10, running.number, 2)
+    await duels.start(10, running.number, 1)
+    lobby = await duels.create(10, 11, 3)
+    await duels.join(10, lobby.number, 4)
+
+    commands = admin_commands(database, 10, 100, AsyncMock()).get_command("maintenance")
+    denied = interaction(user_id=200)
+    await commands.get_command("activer").callback(denied)
+    assert (await daily.open(5)).status is GameStatus.IN_PROGRESS
+    await commands.get_command("activer").callback(interaction())
+
+    restarted = Database(path)
+    await restarted.initialize()
+    daily = DailyService(restarted, lexicon, clock=clock)
+    training = TrainingService(daily, lexicon, clock=clock)
+    duels = DuelService(daily, lexicon, clock=clock)
+    commands = admin_commands(restarted, 10, 100, AsyncMock()).get_command("maintenance")
+    request = interaction()
+    await commands.get_command("statut").callback(request)
+    assert "Maintenance active" in request.edit_original_response.await_args.kwargs["content"]
+
+    with pytest.raises(DailyGameError, match="maintenance"):
+        await daily.open(2)
+    with pytest.raises(TrainingError, match="maintenance"):
+        await training.open(2)
+    with pytest.raises(DuelError, match="maintenance"):
+        await duels.create(20, 22, 5)
+    with pytest.raises(DuelError, match="maintenance"):
+        await duels.start(10, lobby.number, 3)
+
+    assert await daily.open(1) == daily_board
+    assert (await daily.play(1, "POMME", day=daily_board.day, attempts_seen=0)).status is GameStatus.WON
+    assert await training.open(1) == training_board
+    assert (await training.play(1, training_board.number, "TABLE", attempts_seen=0)).status is GameStatus.WON
+    with pytest.raises(TrainingError, match="maintenance"):
+        await training.replay(1, training_board.number)
+    assert (await duels.play(10, running.number, 1, "TABLE", seen=0)).player.status is GameStatus.WON
+
+    await commands.get_command("desactiver").callback(interaction())
+    assert (await daily.open(2)).status is GameStatus.IN_PROGRESS

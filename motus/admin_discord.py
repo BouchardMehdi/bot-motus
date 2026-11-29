@@ -1,0 +1,72 @@
+"""Commandes Discord réservées au serveur et au compte d’administration."""
+
+import logging
+from collections.abc import Awaitable, Callable
+
+import discord
+from aiosqlite import OperationalError
+from discord import app_commands
+
+from . import maintenance
+from .database import Database
+
+logger = logging.getLogger(__name__)
+
+
+def admin_commands(
+    database: Database, guild_id: int, user_id: int, shutdown: Callable[[], Awaitable[None]],
+) -> app_commands.Group:
+    admin = app_commands.Group(name="admin", description="Administre l’instance Motus.", guild_only=True)
+    settings = app_commands.Group(name="maintenance", description="Gère la maintenance de Motus.", parent=admin)
+
+    async def authorized(interaction: discord.Interaction) -> bool:
+        if interaction.guild_id == guild_id and interaction.user.id == user_id:
+            return True
+        await interaction.response.send_message("Cette commande est réservée au compte d’administration.", ephemeral=True)
+        return False
+
+    async def change_maintenance(interaction: discord.Interaction, active: bool | None = None) -> None:
+        if not await authorized(interaction):
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            if active is None:
+                async with database.connect() as connection:
+                    active = await maintenance.is_active(connection)
+            else:
+                async with database.transaction() as connection:
+                    await connection.execute("UPDATE maintenance SET active = ? WHERE id = 1", (active,))
+        except OperationalError:
+            logger.exception("Impossible de consulter ou de modifier la maintenance.")
+            await interaction.edit_original_response(content="La maintenance est momentanément indisponible.")
+            return
+        message = "Maintenance active. Les parties déjà en cours peuvent continuer." if active else "Maintenance inactive. Les nouvelles parties sont ouvertes."
+        await interaction.edit_original_response(content=message)
+
+    @settings.command(name="activer", description="Suspend les nouvelles parties sur tous les serveurs.")
+    async def enable(interaction: discord.Interaction) -> None:
+        await change_maintenance(interaction, True)
+
+    @settings.command(name="desactiver", description="Autorise de nouveau les nouvelles parties.")
+    async def disable(interaction: discord.Interaction) -> None:
+        await change_maintenance(interaction, False)
+
+    @settings.command(name="statut", description="Affiche l’état actuel de la maintenance.")
+    async def status(interaction: discord.Interaction) -> None:
+        await change_maintenance(interaction)
+
+    @admin.command(name="arret", description="Arrête Motus sur tous les serveurs.")
+    @app_commands.describe(confirmer="Choisis Oui pour arrêter l’instance. Le redémarrage se fait depuis l’hébergement.")
+    async def stop(interaction: discord.Interaction, confirmer: bool) -> None:
+        if not await authorized(interaction):
+            return
+        if not confirmer:
+            await interaction.response.send_message("Arrêt annulé.", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            "Motus s’arrête sur tous les serveurs. Relance-le depuis l’hébergement.", ephemeral=True,
+        )
+        logger.info("Arrêt de Motus demandé depuis le serveur d’administration.")
+        await shutdown()
+
+    return admin
