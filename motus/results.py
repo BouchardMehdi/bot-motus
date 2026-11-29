@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
-from itertools import groupby, islice
+from itertools import groupby
 from sqlite3 import Row
 
 from .daily import PARIS
@@ -66,6 +66,9 @@ class RankingPage:
     has_next: bool
     columns: int = DAILY_RULES.word_length
     rows: int = 7
+    closed: bool = False
+    first_player_id: int | None = None
+    last_player_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +84,9 @@ class WeeklyRankingPage:
     index: int
     entries: tuple[WeeklyPlayer, ...]
     has_next: bool
+    closed: bool = False
+    first_player_id: int | None = None
+    last_player_id: int | None = None
 
 
 def week_start(day: date) -> date:
@@ -100,6 +106,7 @@ class ResultsService:
         day = today if day is None else day
         if day > today:
             raise ResultsError("Cette journée n’a pas encore commencé.")
+        closed = day < today
 
         async with self._database.connect() as connection:
             rows = await connection.execute_fetchall(
@@ -111,9 +118,10 @@ class ResultsService:
                 (day.isoformat(),),
             )
             if not rows:
-                return RankingPage(day, page, (), False)
+                return RankingPage(day, page, (), False, closed=closed)
+            ranked = list(_daily_ranks(rows))
             offset = page * _RANKING_PAGE_SIZE
-            entries = list(islice(_daily_ranks(rows), offset, offset + _RANKING_PAGE_SIZE))
+            entries = ranked[offset:offset + _RANKING_PAGE_SIZE]
             puzzle = rows[0]
             rules = _puzzle_rules(puzzle)
             words_by_player: dict[int, list[str]] = defaultdict(list)
@@ -130,8 +138,14 @@ class ResultsService:
         for entry in entries:
             game = Game.restore(puzzle["solution"], rules, words_by_player[entry.player_id], status=GameStatus.WON)
             cards.append(replace(entry, tiles=tuple(attempt.tiles for attempt in game.attempts)))
-        return RankingPage(day, page, tuple(cards), len(rows) > (page + 1) * _RANKING_PAGE_SIZE,
-                           rules.word_length, puzzle["max_attempts"])
+        first = last = None
+        if closed and page == 0:
+            if len(ranked) == 1 or ranked[0].rank != ranked[1].rank:
+                first = ranked[0].player_id
+            if len(ranked) > 1 and ranked[-1].rank != ranked[-2].rank:
+                last = ranked[-1].player_id
+        return RankingPage(day, page, tuple(cards), len(rows) > offset + _RANKING_PAGE_SIZE,
+                           rules.word_length, puzzle["max_attempts"], closed, first, last)
 
     async def weekly_ranking(self, day: date | None = None, *, page: int = 0) -> WeeklyRankingPage:
         today = self._today()
@@ -139,7 +153,9 @@ class ResultsService:
         if monday > today:
             raise ResultsError("Cette semaine n’a pas encore commencé.")
 
-        end = min(monday + timedelta(days=7), today + timedelta(days=1))
+        next_monday = monday + timedelta(days=7)
+        closed = today >= next_monday
+        end = min(next_monday, today + timedelta(days=1))
         async with self._database.connect() as connection:
             rows = await connection.execute_fetchall(
                 """SELECT puzzle.day, game.user_id, game.started_at, game.finished_at,
@@ -175,7 +191,14 @@ class ResultsService:
             if position > offset:
                 daily_positions = tuple(positions_by_player[player_id].get(day_key) for day_key in day_keys)
                 entries.append(WeeklyPlayer(player_id, rank, daily_positions))
-        return WeeklyRankingPage(monday, page, tuple(entries), len(totals) > offset + _WEEKLY_PAGE_SIZE)
+        first = last = None
+        if closed and page == 0 and totals:
+            if len(totals) == 1 or totals[0][0] != totals[1][0]:
+                first = totals[0][1]
+            if len(totals) > 1 and totals[-1][0] != totals[-2][0]:
+                last = totals[-1][1]
+        return WeeklyRankingPage(monday, page, tuple(entries), len(totals) > offset + _WEEKLY_PAGE_SIZE,
+                                 closed, first, last)
 
     async def results(self, day: date | None = None, *, page: int = 0) -> ResultsPage:
         today = self._today()

@@ -80,7 +80,7 @@ class MotusBot(discord.Client):
     @tasks.loop(seconds=3)
     async def _ranking_updates(self) -> None:
         try:
-            await self.ranking_posts.sync()
+            await self.ranking_posts.sync(datetime.now(UTC))
         except OperationalError:
             logger.exception("Impossible de synchroniser les classements publics avec SQLite.")
 

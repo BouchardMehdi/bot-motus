@@ -6,14 +6,16 @@ import discord
 import pytest
 
 from motus.database import Database
+from motus.ranking_phrases import WEEKLY_PHRASES, RankingPhrases
 from motus.results import ResultsService, WeeklyPlayer, WeeklyRankingPage
 from motus.weekly_ranking_discord import WeeklyRankingPosts, weekly_ranking_command
 
 
 @pytest.mark.asyncio
-async def test_weekly_command_displays_a_selected_week_publicly():
+async def test_weekly_command_displays_a_selected_week_publicly(monkeypatch):
     service = Mock(spec=ResultsService)
     monday = date(2026, 11, 23)
+    monkeypatch.setitem(WEEKLY_PHRASES, 456, RankingPhrases(first="Belle semaine !"))
     service.weekly_ranking.return_value = WeeklyRankingPage(monday, 0, (WeeklyPlayer(456, 1, (1, 2, None)),), False)
     interaction = Mock(spec=discord.Interaction)
     interaction.response = Mock(spec=discord.InteractionResponse)
@@ -29,10 +31,20 @@ async def test_weekly_command_displays_a_selected_week_publicly():
     assert "🥇 <@456>\nLun.\u00a0`1er` · Mar.\u00a0`2e` · Mer.\u00a0`—` · Jeu.\u00a0`…`\nVen." in response["embed"].description
     assert response["embed"].footer.text == "— Pas classé · … À venir"
     assert response["allowed_mentions"].users is False
+    assert "Belle semaine" not in response["embed"].description
+
+    service.weekly_ranking.return_value = WeeklyRankingPage(
+        monday, 0, (WeeklyPlayer(456, 1, (1, 2, None, None, None, None, None)),), False,
+        closed=True, first_player_id=456,
+    )
+    await weekly_ranking_command(service).callback(interaction, jour="29/11/2026")
+    embed = interaction.edit_original_response.await_args.kwargs["embed"]
+    assert embed.title.endswith("· Final")
+    assert "**Première place ·** <@456>\nBelle semaine !" in embed.description
 
 
 @pytest.mark.asyncio
-async def test_weekly_publication_uses_paris_midnight_and_retries_durably(tmp_path):
+async def test_weekly_publication_uses_paris_midnight_and_retries_durably(tmp_path, monkeypatch):
     database = Database(tmp_path / "motus.db")
     await database.initialize()
     async with database.transaction() as connection:
@@ -51,8 +63,11 @@ async def test_weekly_publication_uses_paris_midnight_and_retries_durably(tmp_pa
     client.get_partial_messageable.side_effect = {119: panel, 205: fallback}.__getitem__
     service = Mock(spec=ResultsService)
     start = date(2026, 11, 23)
+    monkeypatch.setitem(WEEKLY_PHRASES, 456, RankingPhrases(first="Bravo !"))
+    monkeypatch.setitem(WEEKLY_PHRASES, 789, RankingPhrases(last="À lundi !"))
     service.weekly_ranking.return_value = WeeklyRankingPage(
         start, 0, (WeeklyPlayer(456, 1, (1, 2, None, None, None, None, None)),), True,
+        closed=True, first_player_id=456, last_player_id=789,
     )
     publisher = WeeklyRankingPosts(client, database, service)
     midnight = datetime(2026, 11, 29, 23, tzinfo=UTC)
@@ -66,6 +81,8 @@ async def test_weekly_publication_uses_paris_midnight_and_retries_durably(tmp_pa
     message = panel.send.await_args.kwargs
     assert "Dim.\u00a0`—`" in message["embed"].description
     assert message["embed"].footer.text == "Page 1 · — Pas classé"
+    assert "**Première place ·** <@456>\nBravo !" in message["embed"].description
+    assert "**Dernière place ·** <@789>\nÀ lundi !" in message["embed"].description
     assert message["view"].is_persistent()
     assert message["view"].children[0].custom_id == "motus:weekly:2026-11-23"
 

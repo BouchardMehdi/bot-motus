@@ -11,6 +11,7 @@ from discord import app_commands
 from .daily import PARIS
 from .daily_discord import check_owner
 from .database import Database
+from .ranking_phrases import WEEKLY_PHRASES, closing_lines
 from .results import ResultsError, ResultsService, WeeklyRankingPage, week_start
 
 logger = logging.getLogger(__name__)
@@ -38,10 +39,13 @@ def weekly_embed(page: WeeklyRankingPage) -> discord.Embed:
         second_row = " · ".join(cells[4:])
         rank = _MEDALS.get(entry.rank, f"**{entry.rank}e**")
         lines.append(f"{rank} <@{entry.player_id}>\n{first_row}\n{second_row}")
+    description = f"**Du {page.monday:%d/%m/%Y} au {sunday:%d/%m/%Y}**\n\n"
+    description += "\n\n".join(lines) or "Aucun joueur classé cette semaine."
+    if page.closed and (notes := closing_lines(WEEKLY_PHRASES, page.first_player_id, page.last_player_id)):
+        description += f"\n\n{notes}"
     embed = discord.Embed(
-        title="Classement hebdomadaire Motus",
-        description=f"**Du {page.monday:%d/%m/%Y} au {sunday:%d/%m/%Y}**\n\n"
-                    + ("\n\n".join(lines) or "Aucun joueur classé cette semaine."),
+        title="Classement hebdomadaire Motus" + (" · Final" if page.closed else ""),
+        description=description,
         color=0x2D9069,
     )
     footer = []
