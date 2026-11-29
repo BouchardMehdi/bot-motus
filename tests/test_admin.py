@@ -1,11 +1,12 @@
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
 
 from motus import maintenance
-from motus.admin_discord import admin_commands
+from motus.admin_discord import admin_commands, publish_maintenance_announcements
 from motus.daily import DailyGameError, DailyService
 from motus.database import Database
 from motus.duel import DuelError, DuelService
@@ -14,9 +15,10 @@ from motus.lexicon import Analysis, Entry, Lexicon
 from motus.training import TrainingError, TrainingService
 
 
-def interaction(guild_id=10, user_id=100):
+def interaction(guild_id=10, user_id=100, channel_id=11):
     request = Mock(spec=discord.Interaction)
     request.guild_id = guild_id
+    request.channel_id = channel_id
     request.user = discord.Object(id=user_id)
     request.response = Mock(spec=discord.InteractionResponse)
     return request
@@ -98,6 +100,67 @@ async def test_maintenance_persists_and_only_blocks_new_games(tmp_path):
 
     await commands.get_command("desactiver").callback(interaction())
     assert (await daily.open(2)).status is GameStatus.IN_PROGRESS
+
+
+@pytest.mark.asyncio
+async def test_maintenance_announces_start_and_timed_end_after_restart(tmp_path, monkeypatch):
+    path = tmp_path / "motus.db"
+    database = Database(path)
+    await database.initialize()
+    async with database.transaction() as connection:
+        await connection.execute("INSERT INTO motus_panels (guild_id, channel_id, message_id) VALUES ('20', '22', '7')")
+
+    now = 1_800_000_000
+    monkeypatch.setattr(maintenance, "time", lambda: now)
+    client = Mock(spec=discord.Client)
+    channels = {channel_id: Mock(spec=discord.PartialMessageable) for channel_id in (11, 22)}
+    client.get_partial_messageable.side_effect = channels.__getitem__
+    group = admin_commands(database, 10, 100, AsyncMock()).get_command("maintenance")
+    enable = group.get_command("activer")
+    await enable.callback(interaction(), duree_minutes=1)
+    await publish_maintenance_announcements(client, database)
+    for channel in channels.values():
+        channel.send.assert_awaited_once()
+        assert "est en maintenance" in channel.send.await_args.args[0]
+        assert f"<t:{now + 60}:R>" in channel.send.await_args.args[0]
+        assert channel.send.await_args.kwargs["allowed_mentions"].everyone is False
+
+    now += 60
+    restarted = Database(path)
+    await restarted.initialize()
+    unavailable = discord.HTTPException(SimpleNamespace(status=503, reason="Indisponible"), "")
+    channels[22].send.side_effect = [unavailable, None]
+    await publish_maintenance_announcements(client, restarted)
+    await publish_maintenance_announcements(client, restarted)
+    await publish_maintenance_announcements(client, restarted)
+    assert channels[11].send.await_count == 2
+    assert channels[22].send.await_count == 3
+    assert channels[22].send.await_args_list[-2].kwargs["nonce"] == channels[22].send.await_args.kwargs["nonce"]
+    for channel in channels.values():
+        assert "de nouveau disponible" in channel.send.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_manual_reopening_announces_once_in_the_admin_guild_panel(tmp_path):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    async with database.transaction() as connection:
+        await connection.execute("INSERT INTO motus_panels (guild_id, channel_id, message_id) VALUES ('10', '22', '7')")
+    client = Mock(spec=discord.Client)
+    channel = Mock(spec=discord.PartialMessageable)
+    client.get_partial_messageable.return_value = channel
+    commands = admin_commands(database, 10, 100, AsyncMock()).get_command("maintenance")
+
+    await commands.get_command("activer").callback(interaction())
+    await commands.get_command("activer").callback(interaction())
+    await commands.get_command("desactiver").callback(interaction(channel_id=33))
+    await commands.get_command("desactiver").callback(interaction(channel_id=33))
+    await publish_maintenance_announcements(client, database)
+
+    assert [call.args[0] for call in client.get_partial_messageable.call_args_list] == [22, 22]
+    first, second = channel.send.await_args_list
+    assert "est en maintenance" in first.args[0]
+    assert "de nouveau disponible" in second.args[0]
 
 
 @pytest.mark.asyncio

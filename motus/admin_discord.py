@@ -37,7 +37,9 @@ def admin_commands(
                     active, ends_at = await maintenance.status(connection)
             else:
                 async with database.transaction() as connection:
-                    ends_at = await maintenance.set_active(connection, active, duration_minutes)
+                    ends_at = await maintenance.set_active(
+                        connection, active, duration_minutes, guild_id=guild_id, channel_id=interaction.channel_id,
+                    )
         except OperationalError:
             logger.exception("Impossible de consulter ou de modifier la maintenance.")
             await interaction.edit_original_response(content="La maintenance est momentanément indisponible.")
@@ -75,3 +77,31 @@ def admin_commands(
         await shutdown()
 
     return admin
+
+
+async def publish_maintenance_announcements(client: discord.Client, database: Database) -> None:
+    async with database.transaction() as connection:
+        await maintenance.expire_if_due(connection)
+        pending = await connection.execute_fetchall("SELECT * FROM maintenance_announcements ORDER BY id")
+
+    failed_channels: set[int] = set()
+    for post in pending:
+        channel_id = int(post["channel_id"])
+        if channel_id in failed_channels:
+            continue
+        if post["active"]:
+            content = f"🛠️ **{maintenance.MESSAGE}** Les parties en cours peuvent continuer."
+            if post["ends_at"] is not None:
+                content += f" Réouverture prévue <t:{post['ends_at']}:R>."
+        else:
+            content = "✅ **Motus est de nouveau disponible !** Tu peux lancer une nouvelle partie."
+
+        channel = client.get_partial_messageable(channel_id)
+        try:
+            await channel.send(content, allowed_mentions=discord.AllowedMentions.none(), nonce=f"m{post['id']:x}")
+        except discord.HTTPException as error:
+            failed_channels.add(channel_id)
+            logger.warning("Annonce de maintenance indisponible dans le salon %s (%s).", channel_id, error.status)
+            continue
+        async with database.transaction() as connection:
+            await connection.execute("DELETE FROM maintenance_announcements WHERE id = ?", (post["id"],))
