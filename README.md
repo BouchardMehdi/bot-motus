@@ -48,6 +48,7 @@ Lorsque les journaux indiquent que Motus est connecté, essayer `/motus` sur le 
 Dans `.env`, renseigner `DISCORD_ADMIN_GUILD_ID` avec l’identifiant du serveur d’administration et `DISCORD_ADMIN_USER_ID` avec l’identifiant du compte autorisé. Redémarrer le bot pour synchroniser `/admin` sur ce serveur. Lorsque les deux champs sont vides, les commandes d’administration sont désactivées.
 
 - **`/admin maintenance activer`** suspend les nouvelles parties sur tous les serveurs. Les joueurs peuvent reprendre une partie déjà ouverte, terminer un duel en cours et consulter les classements. L’état est conservé dans SQLite.
+- **`/admin maintenance activer duree_minutes:30`** rouvre automatiquement les nouvelles parties après 30 minutes, même si le bot a redémarré. Sans durée, la maintenance reste active jusqu’à sa désactivation manuelle. Relancer la commande remplace le délai précédent.
 - **`/admin maintenance statut`** affiche l’état de la maintenance. **`/admin maintenance desactiver`** rouvre les nouvelles parties.
 - **`/admin arret confirmer:Oui`** déconnecte et arrête l’instance entière. Pour la relancer, utiliser `python -m motus` en local ou `docker compose up -d` sur l’hébergement. Docker relance le bot après une erreur. Après un arrêt volontaire ou un redémarrage du service Docker, relancer le conteneur avec Compose.
 

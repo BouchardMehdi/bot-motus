@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
+from motus import maintenance
 from motus.admin_discord import admin_commands
 from motus.daily import DailyGameError, DailyService
 from motus.database import Database
@@ -97,3 +98,43 @@ async def test_maintenance_persists_and_only_blocks_new_games(tmp_path):
 
     await commands.get_command("desactiver").callback(interaction())
     assert (await daily.open(2)).status is GameStatus.IN_PROGRESS
+
+
+@pytest.mark.asyncio
+async def test_timed_maintenance_reopens_games_at_the_saved_deadline(tmp_path, monkeypatch):
+    path = tmp_path / "motus.db"
+    database = Database(path)
+    await database.initialize()
+    now = 1_800_000_000
+    monkeypatch.setattr(maintenance, "time", lambda: now)
+    commands = admin_commands(database, 10, 100, AsyncMock()).get_command("maintenance")
+    enable = commands.get_command("activer")
+    parameter, = enable.parameters
+    assert parameter.name == "duree_minutes" and not parameter.required and parameter.min_value == 1
+    request = interaction()
+    await enable.callback(request, duree_minutes=30)
+    deadline = now + 30 * 60
+    assert f"<t:{deadline}:f>" in request.edit_original_response.await_args.kwargs["content"]
+
+    restarted = Database(path)
+    await restarted.initialize()
+    daily = DailyService(restarted, Lexicon([Entry("pomme", 1, (Analysis("pomme", "NOM"),))]))
+    commands = admin_commands(restarted, 10, 100, AsyncMock()).get_command("maintenance")
+    now = deadline - 1
+    request = interaction()
+    await commands.get_command("statut").callback(request)
+    assert f"<t:{deadline}:R>" in request.edit_original_response.await_args.kwargs["content"]
+    with pytest.raises(DailyGameError, match="maintenance"):
+        await daily.open(1)
+
+    now = deadline
+    assert (await daily.open(1)).status is GameStatus.IN_PROGRESS
+    request = interaction()
+    await commands.get_command("statut").callback(request)
+    assert "Maintenance inactive" in request.edit_original_response.await_args.kwargs["content"]
+
+    await enable.callback(interaction(), duree_minutes=5)
+    await enable.callback(interaction())
+    now += 5 * 60
+    with pytest.raises(DailyGameError, match="maintenance"):
+        await daily.open(2)

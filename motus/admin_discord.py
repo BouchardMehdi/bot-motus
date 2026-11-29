@@ -25,27 +25,32 @@ def admin_commands(
         await interaction.response.send_message("Cette commande est réservée au compte d’administration.", ephemeral=True)
         return False
 
-    async def change_maintenance(interaction: discord.Interaction, active: bool | None = None) -> None:
+    async def change_maintenance(
+        interaction: discord.Interaction, active: bool | None = None, *, duration_minutes: int | None = None,
+    ) -> None:
         if not await authorized(interaction):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             if active is None:
                 async with database.connect() as connection:
-                    active = await maintenance.is_active(connection)
+                    active, ends_at = await maintenance.status(connection)
             else:
                 async with database.transaction() as connection:
-                    await connection.execute("UPDATE maintenance SET active = ? WHERE id = 1", (active,))
+                    ends_at = await maintenance.set_active(connection, active, duration_minutes)
         except OperationalError:
             logger.exception("Impossible de consulter ou de modifier la maintenance.")
             await interaction.edit_original_response(content="La maintenance est momentanément indisponible.")
             return
         message = "Maintenance active. Les parties déjà en cours peuvent continuer." if active else "Maintenance inactive. Les nouvelles parties sont ouvertes."
+        if ends_at is not None:
+            message += f" Réouverture automatique le <t:{ends_at}:f> (<t:{ends_at}:R>)."
         await interaction.edit_original_response(content=message)
 
     @settings.command(name="activer", description="Suspend les nouvelles parties sur tous les serveurs.")
-    async def enable(interaction: discord.Interaction) -> None:
-        await change_maintenance(interaction, True)
+    @app_commands.describe(duree_minutes="Durée avant la réouverture automatique, de 1 minute à 1 an.")
+    async def enable(interaction: discord.Interaction, duree_minutes: app_commands.Range[int, 1, 525600] | None = None) -> None:
+        await change_maintenance(interaction, True, duration_minutes=duree_minutes)
 
     @settings.command(name="desactiver", description="Autorise de nouveau les nouvelles parties.")
     async def disable(interaction: discord.Interaction) -> None:
