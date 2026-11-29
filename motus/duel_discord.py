@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import date
 from re import Match
 
 import discord
@@ -10,7 +11,7 @@ from aiosqlite import OperationalError
 from discord import app_commands
 
 from .daily_discord import check_owner
-from .grid_discord import GameView, attempt_text, game_card, keyboard_text
+from .grid_discord import NEWER_ATTEMPTS, OLDER_ATTEMPTS, GameView, attempt_page_footer, attempt_text, game_card, keyboard_text
 from .grid_tiles import GridTiles, tiles_for
 from .duel import DuelEntry, DuelError, DuelGrid, DuelOptions, DuelPanel, DuelService, DuelStatus
 from .game import GameRules, GameStatus, InvalidWordError
@@ -442,11 +443,11 @@ class DuelGridView(GameView):
             return
         await interaction.response.send_modal(DuelGuessModal(self))
 
-    @navigation.button(label="Essais précédents")
+    @navigation.button(label=OLDER_ATTEMPTS)
     async def older(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._page(interaction, self.grid.page + 1)
 
-    @navigation.button(label="Essais récents")
+    @navigation.button(label=NEWER_ATTEMPTS)
     async def newer(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._page(interaction, self.grid.page - 1)
 
@@ -495,23 +496,28 @@ class DuelGuessModal(discord.ui.Modal):
         ))
 
 
-def grid_card(grid: DuelGrid, *, active: bool, emojis: GridTiles | None = None) -> discord.ui.Container:
+def grid_card(
+    grid: DuelGrid, *, active: bool, emojis: GridTiles | None = None, played_on: date | None = None,
+) -> discord.ui.Container:
     rules = grid.words.rules
     count = grid.player.count
     progress = f"{count} essais · Illimités" if rules.max_attempts is None else f"{count}/{rules.max_attempts} essais"
     text = f"<@{grid.player.user_id}> · **{_PLAYER[grid.player.status]}** · {progress}"
     if grid.status is DuelStatus.RUNNING:
         text += f"\nFin {discord.utils.format_dt(grid.expires_at, 'R')}"
-    elif grid.status is DuelStatus.FINISHED:
+    elif grid.status is DuelStatus.FINISHED and played_on is None:
         text += "\nLe duel est terminé. Les résultats sont affichés dans le salon."
     row_count = len(grid.attempts) if grid.page else min(PAGE_SIZE, rules.max_attempts or PAGE_SIZE)
     first = count - grid.page * PAGE_SIZE - len(grid.attempts) + 1
+    title = f"Grille du duel #{grid.number}"
+    if played_on is not None:
+        title += f" · {played_on:%d/%m/%Y}"
     return game_card(
-        f"Grille du duel #{grid.number}", text,
+        title, text,
         grid=attempt_text(grid.attempts, rules, row_count=row_count, first=first, active=active, emojis=emojis),
         keyboard=keyboard_text(grid.attempts, rules, grid.keyboard, emojis=emojis) if active else None,
         won=grid.player.status is GameStatus.WON,
-        footer=f"Page {grid.page + 1}/{grid.last_page + 1} · Essais {first} à {first + len(grid.attempts) - 1}" if grid.last_page else "",
+        footer=attempt_page_footer(grid.page, grid.last_page, first, len(grid.attempts)),
     )
 
 

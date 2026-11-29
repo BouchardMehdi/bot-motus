@@ -30,30 +30,9 @@ def _summary(result: Result) -> str:
     return f"{_result_label(result)} · {result.attempts}/{result.limit} essais"
 
 
-def _history_summary(result: Result) -> str:
-    if result.status is GameStatus.WON:
-        return f"Gagné en {result.attempts}/{result.limit}"
-    if result.status is GameStatus.LOST:
-        return "Perdu"
-    return "Expiré"
-
-
 def page_embed(page: ResultsPage) -> discord.Embed:
-    if page.day is None:
-        title = "Historique de tes parties"
-        empty = "Tu n’as encore aucune partie d’une journée passée."
-    else:
-        title = f"Résultats du {page.day:%d/%m/%Y}"
-        empty = "Aucune partie terminée pour cette journée."
-
-    lines = []
-    for position, result in enumerate(page.entries, start=1):
-        if page.day is None:
-            lines.append(f"**{result.day:%d/%m/%Y}** · {_history_summary(result)}")
-        else:
-            lines.append(f"**{position}.** <@{result.player_id}> · {_summary(result)}")
-
-    embed = discord.Embed(title=title, description="\n".join(lines) or empty)
+    lines = [f"**{position}.** <@{result.player_id}> · {_summary(result)}" for position, result in enumerate(page.entries, 1)]
+    embed = discord.Embed(title=f"Résultats du {page.day:%d/%m/%Y}", description="\n".join(lines) or "Aucune partie terminée pour cette journée.")
     if lines:
         embed.set_footer(text=f"Page {page.index + 1} · Sélectionne une partie pour afficher sa grille.")
     return embed
@@ -81,8 +60,7 @@ class GridSelect(discord.ui.Select):
         self.results_view = view
         options = [
             discord.SelectOption(
-                label=f"{result.day:%d/%m/%Y}" if view.page.day is None else f"Partie {index + 1}",
-                value=str(index), description=_history_summary(result) if view.page.day is None else _summary(result),
+                label=f"Partie {index + 1}", value=str(index), description=_summary(result),
             )
             for index, result in enumerate(view.page.entries)
         ]
@@ -121,15 +99,12 @@ class ResultsView(discord.ui.View):
 
     @discord.ui.button(label="Choisir une date", style=discord.ButtonStyle.secondary, row=1)
     async def choose_date(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.send_modal(ResultsDateModal(self.service, self.owner_id, history=self.page.day is None))
+        await interaction.response.send_modal(ResultsDateModal(self.service, self.owner_id))
 
     async def _navigate(self, interaction: discord.Interaction, index: int) -> None:
         await interaction.response.defer()
         try:
-            if self.page.day is None:
-                page = await self.service.history(interaction.user.id, page=index)
-            else:
-                page = await self.service.results(self.page.day, page=index)
+            page = await self.service.results(self.page.day, page=index)
         except ResultsError as error:
             await interaction.followup.send(str(error), ephemeral=True)
         except OperationalError:
@@ -140,19 +115,15 @@ class ResultsView(discord.ui.View):
             self.stop()
 
     async def show_grid(self, interaction: discord.Interaction, result: Result) -> None:
-        player_id = result.player_id if self.page.day is not None else None
-        await _show_grid(interaction, self.service, result.day, player_id=player_id)
+        await _show_grid(interaction, self.service, result)
 
 
 async def _show_grid(
-    interaction: discord.Interaction, service: ResultsService, day: date, *, player_id: int | None = None,
+    interaction: discord.Interaction, service: ResultsService, result: Result,
 ) -> None:
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
-        if player_id is None:
-            grid = await service.history_grid(interaction.user.id, day)
-        else:
-            grid = await service.result_grid(interaction.user.id, player_id, day)
+        grid = await service.result_grid(interaction.user.id, result.player_id, result.day)
     except ResultsError as error:
         await interaction.edit_original_response(content=str(error))
     except OperationalError:
@@ -181,18 +152,17 @@ async def _player_name(interaction: discord.Interaction, user_id: int) -> str:
 
 
 async def _edit_page(interaction: discord.Interaction, service: ResultsService, page: ResultsPage) -> None:
-    view = ResultsView(service, page, interaction.user.id) if page.day is not None or page.entries or page.index else None
+    view = ResultsView(service, page, interaction.user.id)
     await interaction.edit_original_response(
         embed=page_embed(page), view=view, allowed_mentions=discord.AllowedMentions.none(),
     )
 
 
 class ResultsDateModal(discord.ui.Modal):
-    def __init__(self, service: ResultsService, owner_id: int, *, history: bool = False) -> None:
+    def __init__(self, service: ResultsService, owner_id: int) -> None:
         super().__init__(title="Choisir une date", timeout=900)
         self.service = service
         self.owner_id = owner_id
-        self.history = history
         self.day = discord.ui.TextInput(placeholder="JJ/MM/AAAA", max_length=10)
         self.add_item(discord.ui.Label(text="Date", component=self.day))
 
@@ -200,15 +170,7 @@ class ResultsDateModal(discord.ui.Modal):
         return await check_owner(interaction, self.owner_id)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        if not self.history:
-            await show_daily_results(interaction, self.service, jour=self.day.value)
-            return
-        try:
-            day = datetime.strptime(self.day.value.strip(), "%d/%m/%Y").date()
-        except ValueError:
-            await interaction.response.send_message("Saisis la date au format JJ/MM/AAAA.", ephemeral=True)
-        else:
-            await _show_grid(interaction, self.service, day)
+        await show_daily_results(interaction, self.service, jour=self.day.value)
 
 
 async def show_daily_results(interaction: discord.Interaction, service: ResultsService, *, jour: str | None = None) -> None:
@@ -238,23 +200,3 @@ def results_command(service: ResultsService) -> app_commands.Command:
         await show_daily_results(interaction, service, jour=jour)
 
     return resultats
-
-
-async def show_history(interaction: discord.Interaction, service: ResultsService) -> None:
-    await interaction.response.defer(ephemeral=True, thinking=True)
-    try:
-        page = await service.history(interaction.user.id)
-    except OperationalError:
-        logger.exception("Lecture SQLite impossible pour l’historique.")
-        await interaction.edit_original_response(content=_DATABASE_ERROR)
-    else:
-        await _edit_page(interaction, service, page)
-
-
-def history_command(service: ResultsService) -> app_commands.Command:
-    @app_commands.command(name="historique", description="Retrouve tes anciennes parties du mot du jour.")
-    @app_commands.guild_only()
-    async def historique(interaction: discord.Interaction) -> None:
-        await show_history(interaction, service)
-
-    return historique

@@ -80,9 +80,11 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 ## Consulter les résultats et l’historique
 
 - **`/resultats`** réunit les parties terminées de tous les serveurs, de la plus récente à la plus ancienne. Sélectionner une partie affiche sa grille. Pendant la journée, les propositions détaillées sont réservées aux joueurs qui ont eux-mêmes trouvé le mot du jour. Les autres voient les couleurs, le statut et le nombre d’essais. Après minuit à Paris, utiliser l’option **jour** au format `JJ/MM/AAAA` pour consulter une journée passée et ses propositions.
-- **`/historique`** affiche cinq parties par page, y compris les parties inachevées qui ont expiré. Sélectionner une partie ou utiliser **Choisir une date** pour ouvrir sa grille et retrouver la solution.
+- **`/historique`** affiche cinq parties par page. Le filtre permet de voir tous les modes, le **Mot du jour**, l’**Entraînement** ou le **Duel**. Ouvrir une grille pour passer à la **Partie plus ancienne** ou à la **Partie plus récente** dans le même filtre. **Page d’essais** permet de parcourir les essais d’une même partie par groupes de sept. **Choisir une date** retrouve un ancien Mot du jour. Les parties quotidiennes inachevées d’une journée passée restent consultables.
 
 Les deux commandes répondent en privé. Les boutons **Précédent** et **Suivant** permettent de parcourir les listes longues.
+
+Les boutons **Page d’essais** servent aussi à parcourir la grille d’un entraînement ou d’un duel en cours lorsque la partie dépasse sept essais.
 
 ## Jouer en entraînement
 

@@ -9,6 +9,7 @@ from motus.daily import PARIS, DailyBoard, DailyService
 from motus.database import Database
 from motus.duel_discord import DuelDiscord
 from motus.game import DAILY_RULES, GameRules, GameStatus
+from motus.history import HistoryService
 from motus.panel_discord import MotusPanelButton, PanelDiscord, game_panel, help_command
 from motus.profile import ProfileService
 from motus.results import ResultsPage, ResultsService
@@ -23,7 +24,7 @@ def make_panel(database=None):
     daily = Mock(spec=DailyService)
     daily.database = database
     return PanelDiscord(client, daily, Mock(spec=TrainingService), Mock(spec=DuelDiscord),
-                        Mock(spec=ProfileService), Mock(spec=ResultsService))
+                        Mock(spec=ProfileService), Mock(spec=ResultsService), Mock(spec=HistoryService))
 
 
 def interaction_for(user=123, *, admin=False):

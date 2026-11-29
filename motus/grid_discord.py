@@ -11,6 +11,14 @@ _TILES = {Tile.CORRECT: "🟩", Tile.PRESENT: "🟨", Tile.ABSENT: "◾"}
 _KEY_ROWS = ("AZERTYUIOP", "QSDFGHJKLM", "WXCVBN")
 _MOBILE_COLUMNS = 5
 _LEGEND = "-# 🟩 Bien placée · 🟨 Ailleurs · ◾ Absente"
+OLDER_ATTEMPTS = "← Page d’essais"
+NEWER_ATTEMPTS = "Page d’essais →"
+
+
+def attempt_page_footer(page: int, last_page: int, first: int, count: int) -> str:
+    if not last_page:
+        return ""
+    return f"Essais de cette partie · {first} à {first + count - 1} · Page {page + 1}/{last_page + 1}"
 
 
 def game_card(
