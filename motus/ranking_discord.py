@@ -2,6 +2,7 @@
 
 import logging
 from datetime import date, datetime, timedelta
+from hashlib import blake2s
 from re import Match
 from sqlite3 import Row
 from time import monotonic
@@ -14,6 +15,7 @@ from .daily import PARIS
 from .daily_discord import check_owner
 from .database import Database
 from .grid_tiles import STATES, GridTiles, tiles_for
+from .ranking_phrases import DAILY_PHRASES, closing_lines
 from .results import RankedPlayer, RankingPage, ResultsError, ResultsService
 
 logger = logging.getLogger(__name__)
@@ -28,10 +30,12 @@ def _duration_text(duration: timedelta) -> str:
 
 def ranking_embed(page: RankingPage, emojis: GridTiles | None = None) -> discord.Embed:
     embed = discord.Embed(
-        title=f"Classement Motus · {page.day:%d/%m/%Y}", color=0x2D9069,
+        title=f"Classement Motus · {page.day:%d/%m/%Y}" + (" · Final" if page.closed else ""), color=0x2D9069,
     )
     if not page.entries:
-        embed.description = "Aucun joueur n’a encore trouvé le mot."
+        embed.description = "Aucun joueur n’a trouvé le mot." if page.closed else "Aucun joueur n’a encore trouvé le mot."
+    if page.closed and (notes := closing_lines(DAILY_PHRASES, page.first_player_id, page.last_player_id)):
+        embed.description = notes
     colors = _ranking_colors(emojis)
     for entry in page.entries:
         value = _mini_grid(entry, page, colors)
@@ -77,48 +81,71 @@ class DailyRankingPosts:
         self.client = client
         self.database = database
         self.service = service
-        self._retry_after: dict[tuple[str, str], float] = {}
-        self._refresh_on_start = True
+        self._retry_after: dict[tuple[str, str, bool], float] = {}
+        self._scheduled_day: date | None = None
 
-    async def sync(self) -> None:
-        if self._refresh_on_start:
-            async with self.database.transaction() as connection:
-                await connection.execute(
-                    """UPDATE daily_ranking_posts SET revision = revision + 1
-                    WHERE day = ? AND message_id IS NOT NULL AND published_revision = revision""",
-                    (datetime.now(PARIS).date().isoformat(),),
-                )
-            self._refresh_on_start = False
+    async def sync(self, now: datetime) -> None:
+        today = now.astimezone(PARIS).date()
+        if self._scheduled_day != today:
+            await self._schedule_final(today - timedelta(days=1))
+            self._scheduled_day = today
+            self._retry_after = {key: retry for key, retry in self._retry_after.items() if key[2]}
         async with self.database.connect() as connection:
             pending = await connection.execute_fetchall(
-                "SELECT * FROM daily_ranking_posts WHERE published_revision < revision ORDER BY day, guild_id",
+                """SELECT day, guild_id, channel_id, published_revision, revision, 0 AS final
+                FROM daily_ranking_posts WHERE day = ? AND published_revision < revision
+                UNION ALL
+                SELECT day, guild_id, channel_id, 0, 1, 1 FROM daily_ranking_finals WHERE message_id IS NULL
+                ORDER BY day, guild_id""",
+                (today.isoformat(),),
             )
         pages: dict[date, RankingPage] = {}
         for post in pending:
-            key = post["day"], post["guild_id"]
+            final = bool(post["final"])
+            key = post["day"], post["guild_id"], final
             if monotonic() < self._retry_after.get(key, 0):
                 continue
             day = date.fromisoformat(post["day"])
-            try:
-                if day not in pages:
-                    pages[day] = await self.service.ranking(day)
-                message_id = await self._publish(post, pages[day])
-            except ResultsError:
-                self._retry_after[key] = monotonic() + 60
-                continue
-            except discord.HTTPException as error:
-                logger.warning("Classement du %s indisponible dans le salon %s (%s).", day, post["channel_id"], error.status)
-                self._retry_after[key] = monotonic() + 60
-                continue
-            async with self.database.transaction() as connection:
-                await connection.execute(
-                    """UPDATE daily_ranking_posts SET message_id = ?, published_revision = ?
-                    WHERE day = ? AND guild_id = ? AND published_revision < ?""",
-                    (str(message_id), post["revision"], *key, post["revision"]),
-                )
-            self._retry_after.pop(key, None)
+            for revision in range(post["published_revision"] + 1, post["revision"] + 1):
+                try:
+                    if day not in pages:
+                        pages[day] = await self.service.ranking(day)
+                    page = pages[day]
+                    if page.closed != final:
+                        break
+                    message_id = await self._publish(post, page, revision)
+                except ResultsError:
+                    self._retry_after[key] = monotonic() + 60
+                    break
+                except discord.HTTPException as error:
+                    logger.warning("Classement du %s indisponible dans le salon %s (%s).", day, post["channel_id"], error.status)
+                    self._retry_after[key] = monotonic() + 60
+                    break
+                async with self.database.transaction() as connection:
+                    if final:
+                        await connection.execute(
+                            "UPDATE daily_ranking_finals SET message_id = ? WHERE day = ? AND guild_id = ?",
+                            (str(message_id), *key[:2]),
+                        )
+                    else:
+                        await connection.execute(
+                            """UPDATE daily_ranking_posts SET message_id = ?, published_revision = ?
+                            WHERE day = ? AND guild_id = ? AND published_revision < ?""",
+                            (str(message_id), revision, *key[:2], revision),
+                        )
+                self._retry_after.pop(key, None)
 
-    async def _publish(self, post: Row, page: RankingPage) -> int:
+    async def _schedule_final(self, day: date) -> None:
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                """INSERT OR IGNORE INTO daily_ranking_finals (day, guild_id, channel_id)
+                SELECT posts.day, posts.guild_id, COALESCE(panel.channel_id, posts.channel_id)
+                FROM daily_ranking_posts AS posts LEFT JOIN motus_panels AS panel ON panel.guild_id = posts.guild_id
+                WHERE posts.day = :day""",
+                {"day": day.isoformat()},
+            )
+
+    async def _publish(self, post: Row, page: RankingPage, revision: int) -> int:
         channel = self.client.get_partial_messageable(int(post["channel_id"]))
         embed = ranking_embed(page, getattr(self.client, "grid_tiles", None))
         view = None
@@ -126,18 +153,11 @@ class DailyRankingPosts:
             embed.set_footer(text="Premiers résultats · Utilise le bouton pour consulter la suite.")
             view = discord.ui.View(timeout=None)
             view.add_item(PublicRankingButton(page.day))
-        mentions = discord.AllowedMentions.none()
-        if post["message_id"] is not None:
-            message_id = int(post["message_id"])
-            try:
-                await channel.get_partial_message(message_id).edit(embed=embed, view=view, allowed_mentions=mentions)
-            except discord.NotFound:
-                pass
-            else:
-                return message_id
+        event = "final" if page.closed else str(revision)
+        nonce_key = f"daily:{post['guild_id']}:{page.day}:{event}"
         message = await channel.send(
-            embed=embed, view=view, allowed_mentions=mentions,
-            nonce=f"r{int(post['channel_id']):x}:{page.day.toordinal():x}",
+            embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none(),
+            nonce=blake2s(nonce_key.encode(), digest_size=10).hexdigest(),
         )
         return message.id
 

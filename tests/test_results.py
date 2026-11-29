@@ -61,6 +61,9 @@ async def test_daily_ranking_orders_by_attempts_then_elapsed_time_and_ignores_un
     assert (await results.ranking(slow.day)).entries == page.entries
     with pytest.raises(ResultsError, match="pas encore commencé"):
         await results.ranking(slow.day + timedelta(days=1))
+    clock[0] += timedelta(days=1)
+    final = await results.ranking(slow.day)
+    assert final.closed and final.first_player_id is None and final.last_player_id == 404
 
 
 @pytest.mark.asyncio
@@ -101,11 +104,30 @@ async def test_weekly_ranking_sums_daily_ranks_with_last_place_for_missing_days(
     await play(daily, 505, "POMME")
     assert [entry.player_id for entry in (await results.weekly_ranking()).entries] == [505]
     previous = await results.weekly_ranking(date(2026, 11, 29))
+    assert previous.closed and previous.first_player_id is None and previous.last_player_id is None
     assert [(entry.player_id, entry.rank, entry.daily_positions) for entry in previous.entries] == [
         (entry.player_id, entry.rank, entry.daily_positions + (None,) * 4) for entry in ranking.entries
     ]
     with pytest.raises(ResultsError, match="pas encore commencé"):
         await results.weekly_ranking(date(2026, 12, 7))
+
+
+@pytest.mark.asyncio
+async def test_closed_rankings_find_last_player_beyond_the_first_page(services):
+    daily, results, clock = services
+    clock[0] = datetime(2026, 11, 29, 22, 50, tzinfo=UTC)
+    for player in range(1, 10):
+        board = await daily.open(player)
+        clock[0] += timedelta(seconds=player)
+        await daily.play(player, "POMME", day=board.day, attempts_seen=0)
+
+    for current in (await results.ranking(), await results.weekly_ranking()):
+        assert not current.closed and current.first_player_id is None and current.last_player_id is None
+
+    clock[0] = datetime(2026, 11, 29, 23, tzinfo=UTC)
+    for final in (await results.ranking(board.day), await results.weekly_ranking(board.day)):
+        assert final.closed and final.has_next and final.entries[-1].player_id != 9
+        assert (final.first_player_id, final.last_player_id) == (1, 9)
 
 
 @pytest.mark.asyncio
