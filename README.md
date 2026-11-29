@@ -81,6 +81,8 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 
 **`/classement`** ou **Consulter → Classement** affiche les joueurs qui ont trouvé le Mot du jour, tous serveurs confondus. Le nombre d’essais passe en premier, puis la durée exacte depuis la première ouverture de la grille. Deux scores identiques partagent le même rang. L’option **jour** de `/classement` permet de consulter une date passée.
 
+Quand une partie du Mot du jour se termine, Motus publie ou actualise un message public de classement dans le salon du panneau. Sur un serveur sans panneau, la première partie terminée choisit le salon de publication pour cette journée. Les messages déjà publiés se mettent aussi à jour lorsque le classement commun change sur un autre serveur.
+
 - **`/resultats`** réunit les parties terminées de tous les serveurs, de la plus récente à la plus ancienne. Sélectionner une partie affiche sa grille. Pendant la journée, les propositions détaillées sont réservées aux joueurs qui ont eux-mêmes trouvé le mot du jour. Les autres voient les couleurs, le statut et le nombre d’essais. Après minuit à Paris, utiliser l’option **jour** au format `JJ/MM/AAAA` pour consulter une journée passée et ses propositions.
 - **`/historique`** affiche cinq parties par page. Le filtre permet de voir tous les modes, le **Mot du jour**, l’**Entraînement** ou le **Duel**. Ouvrir une grille pour passer à la **Partie plus ancienne** ou à la **Partie plus récente** dans le même filtre. **Page d’essais** permet de parcourir les essais d’une même partie par groupes de sept. **Choisir une date** retrouve un ancien Mot du jour. Les parties quotidiennes inachevées d’une journée passée restent consultables.
 

@@ -1,13 +1,17 @@
 """Classement Discord du mot du jour."""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from re import Match
+from sqlite3 import Row
+from time import monotonic
 
 import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
 from .daily_discord import check_owner
+from .database import Database
 from .results import RankingPage, ResultsError, ResultsService
 
 logger = logging.getLogger(__name__)
@@ -34,6 +38,82 @@ def ranking_embed(page: RankingPage) -> discord.Embed:
     if page.index or page.has_next:
         embed.set_footer(text=f"Page {page.index + 1}")
     return embed
+
+
+class PublicRankingButton(discord.ui.DynamicItem[discord.ui.Button], template=r"motus:ranking:(?P<day>\d{4}-\d{2}-\d{2})"):
+    def __init__(self, day: date) -> None:
+        self.day = day
+        super().__init__(discord.ui.Button(label="Voir le classement complet", custom_id=f"motus:ranking:{day.isoformat()}"))
+
+    @classmethod
+    async def from_custom_id(
+        cls, interaction: discord.Interaction, item: discord.ui.Button, match: Match[str], /,
+    ) -> "PublicRankingButton":
+        return cls(date.fromisoformat(match["day"]))
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        await show_ranking(interaction, interaction.client.ranking_posts.service, jour=f"{self.day:%d/%m/%Y}")
+
+
+class DailyRankingPosts:
+    def __init__(self, client: discord.Client, database: Database, service: ResultsService) -> None:
+        self.client = client
+        self.database = database
+        self.service = service
+        self._retry_after: dict[tuple[str, str], float] = {}
+
+    async def sync(self) -> None:
+        async with self.database.connect() as connection:
+            pending = await connection.execute_fetchall(
+                "SELECT * FROM daily_ranking_posts WHERE published_revision < revision ORDER BY day, guild_id",
+            )
+        pages: dict[date, RankingPage] = {}
+        for post in pending:
+            key = post["day"], post["guild_id"]
+            if monotonic() < self._retry_after.get(key, 0):
+                continue
+            day = date.fromisoformat(post["day"])
+            try:
+                if day not in pages:
+                    pages[day] = await self.service.ranking(day)
+                message_id = await self._publish(post, pages[day])
+            except ResultsError:
+                self._retry_after[key] = monotonic() + 60
+                continue
+            except discord.HTTPException as error:
+                logger.warning("Classement du %s indisponible dans le salon %s (%s).", day, post["channel_id"], error.status)
+                self._retry_after[key] = monotonic() + 60
+                continue
+            async with self.database.transaction() as connection:
+                await connection.execute(
+                    """UPDATE daily_ranking_posts SET message_id = ?, published_revision = ?
+                    WHERE day = ? AND guild_id = ? AND published_revision < ?""",
+                    (str(message_id), post["revision"], *key, post["revision"]),
+                )
+            self._retry_after.pop(key, None)
+
+    async def _publish(self, post: Row, page: RankingPage) -> int:
+        channel = self.client.get_partial_messageable(int(post["channel_id"]))
+        embed = ranking_embed(page)
+        view = None
+        if page.has_next:
+            embed.set_footer(text="Premiers résultats · Utilise le bouton pour consulter la suite.")
+            view = discord.ui.View(timeout=None)
+            view.add_item(PublicRankingButton(page.day))
+        mentions = discord.AllowedMentions.none()
+        if post["message_id"] is not None:
+            message_id = int(post["message_id"])
+            try:
+                await channel.get_partial_message(message_id).edit(embed=embed, view=view, allowed_mentions=mentions)
+            except discord.NotFound:
+                pass
+            else:
+                return message_id
+        message = await channel.send(
+            embed=embed, view=view, allowed_mentions=mentions,
+            nonce=f"r{int(post['channel_id']):x}:{page.day.toordinal():x}",
+        )
+        return message.id
 
 
 class RankingView(discord.ui.View):

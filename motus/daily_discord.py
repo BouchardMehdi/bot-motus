@@ -134,6 +134,7 @@ class GuessModal(discord.ui.Modal):
         try:
             board = await view.service.play(
                 interaction.user.id, self.word.value, day=view.board.day, attempts_seen=len(view.board.attempts),
+                guild_id=interaction.guild_id, channel_id=interaction.channel_id,
             )
         except (DailyGameError, GameFinishedError, InvalidWordError) as error:
             await interaction.followup.send(str(error), ephemeral=True)
