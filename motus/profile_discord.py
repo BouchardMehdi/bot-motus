@@ -9,10 +9,12 @@ from discord import app_commands
 from .daily_discord import check_owner
 from .duel import DuelService, DuelStats
 from .duel_discord import options_text
+from .grid_tiles import GridTiles, tiles_for
 from .profile import ProfileService, ProfileStats
 from .training import TrainingCounts, TrainingService
 
 logger = logging.getLogger(__name__)
+_NUMBER_EMOJIS = tuple(f"{number}\ufe0f\u20e3" for number in range(10)) + ("🔟",)
 
 
 def _profile_card(player: discord.Member | discord.User, mode: str) -> discord.Embed:
@@ -21,7 +23,33 @@ def _profile_card(player: discord.Member | discord.User, mode: str) -> discord.E
     return embed
 
 
-def profile_embed(player: discord.Member | discord.User, stats: ProfileStats) -> discord.Embed:
+def _wins_histogram(counts: tuple[int, ...], tiles: GridTiles | None) -> str:
+    peak = max(counts)
+    height = min(4, max(3, peak))
+    highlighted, filled, empty = (
+        (tiles.compact(state) if tiles is not None else None) or fallback
+        for state, fallback in (("placed", "🟩"), ("absent", "🟦"), ("spare", "⬛"))
+    )
+    show_counts_in_grid = peak < len(_NUMBER_EMOJIS)
+    rows = []
+    if not show_counts_in_grid:
+        rows.append(" · ".join(f"**{count}**" for count in counts))
+    columns = [(count, (count * height + peak - 1) // peak) for count in counts]
+    for row in range(height + int(show_counts_in_grid), 0, -1):
+        cells = []
+        for count, bar_height in columns:
+            if show_counts_in_grid and count and row == bar_height + 1:
+                cells.append(_NUMBER_EMOJIS[count])
+            elif row <= bar_height:
+                cells.append(highlighted if count == peak else filled)
+            else:
+                cells.append(empty)
+        rows.append(" ".join(cells))
+    rows.append(" ".join(_NUMBER_EMOJIS[1:len(counts) + 1]))
+    return "\n".join(rows)
+
+
+def profile_embed(player: discord.Member | discord.User, stats: ProfileStats, tiles: GridTiles | None = None) -> discord.Embed:
     win_rate = stats.win_rate
     average = stats.average_attempts
     win_rate_text = f"{100 * win_rate:.2f}".replace(".", ",") + " %" if win_rate is not None else "—"
@@ -48,13 +76,9 @@ def profile_embed(player: discord.Member | discord.User, stats: ProfileStats) ->
         inline=False,
     )
     if stats.wins:
-        maximum = max(stats.wins_by_attempt)
-        rows = []
-        for number, count in enumerate(stats.wins_by_attempt, start=1):
-            width = max(1, round(10 * count / maximum)) if count else 0
-            rows.append(f"{number}  {'█' * width:<10}  {count}")
-        distribution = "\n".join(rows)
-        embed.add_field(name="Victoires par nombre d’essais", value=f"```\n{distribution}\n```", inline=False)
+        embed.add_field(
+            name="Victoires par nombre d’essais", value=_wins_histogram(stats.wins_by_attempt, tiles), inline=False,
+        )
     return embed
 
 
@@ -138,7 +162,7 @@ class ProfileView(discord.ui.View):
     async def show(self, interaction: discord.Interaction, mode: str) -> None:
         try:
             if mode == "daily":
-                embed = profile_embed(self.player, await self.service.get(self.player.id))
+                embed = profile_embed(self.player, await self.service.get(self.player.id), tiles_for(interaction))
             elif mode == "training":
                 stats = await self.training_service.stats(self.player.id)
                 embed = _profile_card(self.player, "Entraînement")
