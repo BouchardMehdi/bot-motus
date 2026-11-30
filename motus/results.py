@@ -14,7 +14,6 @@ from .daily import PARIS, DailyService
 from .game import DAILY_RULES, Game, GameRules, GameStatus, Tile, normalize_word
 
 _PAGE_SIZE = 8
-DAILY_RANKING_MINI_GRIDS = 4
 _WEEKLY_PAGE_SIZE = 8
 _HISTORY_PAGE_SIZE = 5
 
@@ -136,19 +135,22 @@ class ResultsService:
                 )
                 for row in sorted(rows, key=lambda row: int(row["user_id"])) if row["status"] != GameStatus.WON
             )
-            entries = ranked[:DAILY_RANKING_MINI_GRIDS]
             puzzle = rows[0]
             rules = _puzzle_rules(puzzle)
             words_by_player: dict[int, list[str]] = defaultdict(list)
-            placeholders = ", ".join("?" for _ in entries)
             attempts = await connection.execute_fetchall(
-                f"SELECT user_id, word FROM daily_attempts WHERE day_id = ? AND user_id IN ({placeholders}) ORDER BY ordinal",
-                (puzzle["id"], *(str(entry.player_id) for entry in entries)),
+                """SELECT attempt.user_id, attempt.word
+                FROM daily_attempts AS attempt JOIN daily_games AS game USING (day_id, user_id)
+                WHERE attempt.day_id = ? AND (
+                    game.status IN ('won', 'lost') OR (? AND game.status IN ('expired', 'in_progress'))
+                )
+                ORDER BY attempt.user_id, attempt.ordinal""",
+                (puzzle["id"], closed),
             )
             for attempt in attempts:
                 words_by_player[int(attempt["user_id"])].append(attempt["word"])
 
-        for index, entry in enumerate(entries):
+        for index, entry in enumerate(ranked):
             game = Game.restore(puzzle["solution"], rules, words_by_player[entry.player_id], status=entry.status)
             ranked[index] = replace(entry, tiles=tuple(attempt.tiles for attempt in game.attempts))
         first = last = None

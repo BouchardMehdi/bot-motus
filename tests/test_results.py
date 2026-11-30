@@ -59,6 +59,7 @@ async def test_daily_ranking_orders_by_attempts_then_elapsed_time_and_ignores_un
     assert page.columns == 5 and page.rows == 7
     assert page.entries[0].tiles == ((Tile.CORRECT,) * 5,)
     assert page.entries[3].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,), (Tile.CORRECT,) * 5)
+    assert page.entries[4].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,),) * 7
     assert (await results.ranking(slow.day)).entries == page.entries
     with pytest.raises(ResultsError, match="pas encore commencé"):
         await results.ranking(slow.day + timedelta(days=1))
@@ -80,10 +81,12 @@ async def test_daily_ranking_returns_all_players_and_ties_the_unsolved_games(ser
     assert [(entry.player_id, entry.rank) for entry in current.entries] == [
         *((player, 1) for player in range(101, 110)), (110, 10), (111, 10),
     ]
+    assert [len(entry.tiles) for entry in current.entries] == [1] * 9 + [7, 7]
     clock[0] += timedelta(minutes=1)
     final = await results.ranking(pending.day)
     assert final.entries[:-1] == current.entries
     assert (final.entries[-1].player_id, final.entries[-1].rank, final.entries[-1].status) == (112, 10, GameStatus.EXPIRED)
+    assert final.entries[-1].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,),)
     assert final.last_player_id is None
 
 
