@@ -129,7 +129,7 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 
 **`/classement`** ou **Consulter → Classement** affiche publiquement le classement du Mot du jour, tous serveurs confondus. Les joueurs qui ont trouvé le mot sont classés par nombre d’essais, puis par durée exacte depuis la première ouverture de la grille. Deux scores identiques partagent le même rang. Les joueurs ayant épuisé leurs essais se partagent la dernière place. À minuit, les joueurs qui ont fait au moins une proposition sans terminer les rejoignent. L’option **jour** de `/classement` permet de consulter une date passée.
 
-Le classement affiche jusqu’à quatre mini-grilles, puis la liste des autres joueurs. Si Discord impose de répartir la liste sur plusieurs messages, la suite est publiée automatiquement. Les cases des essais inutilisés restent sombres. Les lettres des propositions sont masquées dans le classement.
+Le classement affiche la grille de chaque joueur dans l’ordre des rangs, y compris pour les parties sans victoire. Si Discord impose de répartir les grilles sur plusieurs messages, la suite est publiée automatiquement. Les cases des essais inutilisés restent sombres. Les lettres des propositions sont masquées dans le classement.
 
 Quand des joueurs terminent leur partie, Motus les regroupe dans la prochaine publication du classement du salon. Sur un serveur sans panneau, la première proposition de la journée réserve le salon de publication. À minuit, heure de Paris, Motus publie le classement final de la journée écoulée.
 

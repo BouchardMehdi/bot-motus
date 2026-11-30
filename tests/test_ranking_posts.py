@@ -133,16 +133,29 @@ async def test_final_is_published_when_only_an_unfinished_player_made_a_guess(tm
     assert card.title.endswith("· Final") and card.fields[0].name == "#1 · 1/7 essais · Non trouvé"
 
 
-def test_long_daily_ranking_displays_every_player_without_controls():
+@pytest.mark.parametrize("with_emojis", [False, True])
+def test_long_daily_ranking_displays_every_grid_in_rank_order(with_emojis):
     ids = range(18_000_000_000_000_000_000, 18_000_000_000_000_000_180)
-    ranking = DailyRanking(date(2026, 11, 29), tuple(RankedPlayer(player, 1, 7, None) for player in ids))
+    played = ((Tile.ABSENT,) * 5,) * 6
+    winners = tuple(RankedPlayer(
+        player, rank, 7, timedelta(minutes=10), (*played, (Tile.CORRECT,) * 5),
+    ) for rank, player in enumerate(ids[:90], 1))
+    losers = tuple(RankedPlayer(player, 91, 7, None, (*played, (Tile.PRESENT,) * 5)) for player in ids[90:])
+    ranking = DailyRanking(date(2026, 11, 29), winners + losers)
+    emojis = GridTiles(discord.PartialEmoji(name=name, id=18_300_000_000_000_000_000 + index)
+                      for index, name in enumerate(RANKING_TILES.values())) if with_emojis else None
 
-    cards = ranking_embeds(ranking)
+    cards = ranking_embeds(ranking, emojis)
 
     assert len(cards) > 1
-    assert all(len(card) <= 6000 and len(card.description or "") <= 4096 for card in cards)
-    rendered = "".join(str(card.to_dict()) for card in cards)
-    assert all(rendered.count(f"<@{player}>") == 1 for player in ids)
+    assert all(len(card) <= 6000 and len(card.fields) <= 25 and card.description is None for card in cards)
+    fields = [field for card in cards for field in card.fields]
+    assert [field.value.splitlines()[0] for field in fields] == [f"<@{player}>" for player in ids]
+    assert all(len(field.value) <= 1024 for field in fields)
+    assert fields[4].name == "#5 · 7/7 essais" and len(fields[4].value.splitlines()) == 9
+    assert all(field.name == "#91 · 7/7 essais · Non trouvé" for field in fields[-90:])
+    last_row = fields[-1].value.splitlines()[-1]
+    assert last_row == (emojis.compact("present") if emojis else "🟨") * 5
 
 
 @pytest.mark.asyncio

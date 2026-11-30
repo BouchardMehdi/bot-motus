@@ -15,7 +15,7 @@ from .daily import PARIS
 from .database import Database
 from .grid_tiles import STATES, GridTiles, tiles_for
 from .ranking_phrases import DAILY_PHRASES, closing_lines
-from .results import DAILY_RANKING_MINI_GRIDS, DailyRanking, RankedPlayer, ResultsError, ResultsService
+from .results import DailyRanking, RankedPlayer, ResultsError, ResultsService
 
 logger = logging.getLogger(__name__)
 _DATABASE_ERROR = "Le classement est momentanément indisponible. Réessaie dans un instant."
@@ -36,24 +36,17 @@ def ranking_embeds(ranking: DailyRanking, emojis: GridTiles | None = None) -> li
     if ranking.closed:
         embed.description = closing_lines(DAILY_PHRASES, ranking.first_player_id, ranking.last_player_id) or None
     colors = _ranking_colors(emojis)
-    for entry in ranking.entries[:DAILY_RANKING_MINI_GRIDS]:
+    cards = [embed]
+    for entry in ranking.entries:
         value = _mini_grid(entry, ranking, colors)
         if len(value) > 1024:
             value = _mini_grid(entry, ranking, _FALLBACK_TILES)
         status = " · Non trouvé" if entry.duration is None else ""
-        embed.add_field(name=f"#{entry.rank} · {entry.attempts}/{ranking.rows} essais{status}", value=value, inline=True)
-
-    cards = [embed]
-    for entry in ranking.entries[DAILY_RANKING_MINI_GRIDS:]:
-        status = _duration_text(entry.duration) if entry.duration is not None else "Non trouvé"
-        line = f"**#{entry.rank}** · <@{entry.player_id}> · {entry.attempts}/{ranking.rows} essais · {status}"
-        description = f"{embed.description}\n{line}" if embed.description else line
-        growth = len(description) - len(embed.description or "")
-        if len(description) > 4096 or len(embed) + growth > 6000:
+        name = f"#{entry.rank} · {entry.attempts}/{ranking.rows} essais{status}"
+        if len(embed.fields) >= 25 or len(embed) + len(name) + len(value) > 6000:
             embed = discord.Embed(title=f"{title} · Suite", color=0x2D9069)
             cards.append(embed)
-            description = line
-        embed.description = description
+        embed.add_field(name=name, value=value, inline=True)
     return cards
 
 
