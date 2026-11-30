@@ -52,32 +52,50 @@ async def test_daily_ranking_orders_by_attempts_then_elapsed_time_and_ignores_un
     assert await daily.open(999) == pending
 
     page = await results.ranking()
-    assert [(entry.player_id, entry.rank, entry.attempts, entry.duration.total_seconds()) for entry in page.entries] == [
-        (202, 1, 1, 9), (303, 1, 1, 9), (101, 3, 1, 100), (404, 4, 2, 0),
+    assert [(entry.player_id, entry.rank, entry.attempts, entry.duration) for entry in page.entries] == [
+        (202, 1, 1, timedelta(seconds=9)), (303, 1, 1, timedelta(seconds=9)),
+        (101, 3, 1, timedelta(seconds=100)), (404, 4, 2, timedelta(0)), (505, 5, 7, None),
     ]
     assert page.columns == 5 and page.rows == 7
     assert page.entries[0].tiles == ((Tile.CORRECT,) * 5,)
-    assert page.entries[-1].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,), (Tile.CORRECT,) * 5)
+    assert page.entries[3].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,), (Tile.CORRECT,) * 5)
     assert (await results.ranking(slow.day)).entries == page.entries
     with pytest.raises(ResultsError, match="pas encore commencé"):
         await results.ranking(slow.day + timedelta(days=1))
     clock[0] += timedelta(days=1)
     final = await results.ranking(slow.day)
-    assert final.closed and final.first_player_id is None and final.last_player_id == 404
+    assert final.closed and final.first_player_id is None and final.last_player_id == 505
 
 
 @pytest.mark.asyncio
-async def test_daily_ranking_keeps_tied_ranks_across_pages(services):
-    daily, results, _ = services
+async def test_daily_ranking_returns_all_players_and_ties_the_unsolved_games(services):
+    daily, results, clock = services
     for player in range(101, 110):
         await play(daily, player, "POMME")
-    first = await results.ranking()
-    second = await results.ranking(page=1)
-    third = await results.ranking(page=2)
-    assert first.has_next and second.has_next and not third.has_next
-    assert [entry.player_id for entry in (*first.entries, *second.entries, *third.entries)] == list(range(101, 110))
-    assert second.entries[0].rank == 1
-    assert third.entries[0].rank == 1
+    for player in (110, 111):
+        await play(daily, player, *(["TABLE"] * 7))
+    pending = await play(daily, 112, "TABLE")
+    await daily.open(113)
+    current = await results.ranking()
+    assert [(entry.player_id, entry.rank) for entry in current.entries] == [
+        *((player, 1) for player in range(101, 110)), (110, 10), (111, 10),
+    ]
+    clock[0] += timedelta(minutes=1)
+    final = await results.ranking(pending.day)
+    assert final.entries[:-1] == current.entries
+    assert (final.entries[-1].player_id, final.entries[-1].rank, final.entries[-1].status) == (112, 10, GameStatus.EXPIRED)
+    assert final.last_player_id is None
+
+
+@pytest.mark.asyncio
+async def test_daily_ranking_with_no_winners(services):
+    daily, results, _ = services
+    for player in (101, 202):
+        await play(daily, player, *(["TABLE"] * 7))
+    ranking = await results.ranking()
+    assert [(entry.rank, entry.status, len(entry.tiles)) for entry in ranking.entries] == [
+        (1, GameStatus.LOST, 7), (1, GameStatus.LOST, 7),
+    ]
 
 
 @pytest.mark.asyncio
@@ -125,8 +143,12 @@ async def test_closed_rankings_find_last_player_beyond_the_first_page(services):
         assert not current.closed and current.first_player_id is None and current.last_player_id is None
 
     clock[0] = datetime(2026, 11, 29, 23, tzinfo=UTC)
-    for final in (await results.ranking(board.day), await results.weekly_ranking(board.day)):
-        assert final.closed and final.has_next and final.entries[-1].player_id != 9
+    daily_final = await results.ranking(board.day)
+    weekly_final = await results.weekly_ranking(board.day)
+    assert daily_final.entries[-1].player_id == 9
+    assert weekly_final.has_next and weekly_final.entries[-1].player_id != 9
+    for final in (daily_final, weekly_final):
+        assert final.closed
         assert (final.first_player_id, final.last_player_id) == (1, 9)
 
 
