@@ -97,11 +97,11 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 
 ## Consulter les résultats, le classement et l’historique
 
-**`/classement`** ou **Consulter → Classement** affiche publiquement dans le salon les joueurs qui ont trouvé le Mot du jour, tous serveurs confondus. Le nombre d’essais passe en premier, puis la durée exacte depuis la première ouverture de la grille. Deux scores identiques partagent le même rang. L’option **jour** de `/classement` permet de consulter une date passée.
+**`/classement`** ou **Consulter → Classement** affiche publiquement le classement du Mot du jour, tous serveurs confondus. Les joueurs qui ont trouvé le mot sont classés par nombre d’essais, puis par durée exacte depuis la première ouverture de la grille. Deux scores identiques partagent le même rang. Les joueurs ayant épuisé leurs essais se partagent la dernière place. À minuit, les joueurs qui ont fait au moins une proposition sans terminer les rejoignent. L’option **jour** de `/classement` permet de consulter une date passée.
 
-Chaque carte montre jusqu’à quatre mini-grilles, avec le rang, les essais et le temps. Les cases des essais inutilisés restent sombres. Les lettres des propositions sont masquées dans le classement.
+Le classement affiche jusqu’à quatre mini-grilles, puis la liste des autres joueurs. Si Discord impose de répartir la liste sur plusieurs messages, la suite est publiée automatiquement. Les cases des essais inutilisés restent sombres. Les lettres des propositions sont masquées dans le classement.
 
-Chaque fois qu’un joueur trouve le Mot du jour, Motus publie un nouveau classement public dans le salon du panneau. Sur un serveur sans panneau, la première victoire sur ce serveur choisit le salon de publication pour cette journée. À minuit, heure de Paris, Motus y publie le classement final de la journée écoulée.
+Chaque fois qu’un joueur termine sa partie, Motus publie un nouveau classement public dans le salon du panneau. Sur un serveur sans panneau, la première proposition de la journée réserve le salon de publication. À minuit, heure de Paris, Motus publie le classement final de la journée écoulée.
 
 **`/classement_hebdo`** ou **Consulter → Classement hebdomadaire** affiche publiquement la semaine en cours, du lundi au dimanche (heure de Paris). L’option **jour** sélectionne la semaine qui contient cette date. Le classement additionne les places quotidiennes et le plus petit total l’emporte. Une absence ou une défaite compte comme la dernière place du jour. Une journée sans joueur classé ne compte pas, et seuls les joueurs classés au moins une fois dans la semaine apparaissent. Les totaux identiques donnent des ex æquo.
 

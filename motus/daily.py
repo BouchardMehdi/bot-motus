@@ -96,7 +96,7 @@ class DailyService:
                     """UPDATE daily_games SET status = ?, finished_at = ? WHERE day_id = ? AND user_id = ?""",
                     (game.status.value, timestamp, puzzle["id"], player),
                 )
-            if game.status is GameStatus.WON:
+            if attempts_seen == 0 or game.status is not GameStatus.IN_PROGRESS:
                 await connection.execute(
                     """INSERT OR IGNORE INTO daily_ranking_posts (day, guild_id, channel_id)
                     SELECT ?, guild_id, channel_id FROM motus_panels""",
@@ -110,6 +110,7 @@ class DailyService:
                         ON CONFLICT (day, guild_id) DO NOTHING""",
                         (day.isoformat(), guild, guild, str(channel_id)),
                     )
+            if game.status is not GameStatus.IN_PROGRESS:
                 await connection.execute(
                     "UPDATE daily_ranking_posts SET revision = revision + 1 WHERE day = ?", (day.isoformat(),),
                 )

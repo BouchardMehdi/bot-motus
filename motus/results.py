@@ -12,7 +12,7 @@ from .database import Database
 from .game import DAILY_RULES, Game, GameRules, GameStatus, Tile
 
 _PAGE_SIZE = 8
-_RANKING_PAGE_SIZE = 4
+DAILY_RANKING_MINI_GRIDS = 4
 _WEEKLY_PAGE_SIZE = 8
 _HISTORY_PAGE_SIZE = 5
 
@@ -54,16 +54,15 @@ class RankedPlayer:
     player_id: int
     rank: int
     attempts: int
-    duration: timedelta
+    duration: timedelta | None
     tiles: tuple[tuple[Tile, ...], ...] = ()
+    status: GameStatus = GameStatus.WON
 
 
 @dataclass(frozen=True, slots=True)
-class RankingPage:
+class DailyRanking:
     day: date
-    index: int
     entries: tuple[RankedPlayer, ...]
-    has_next: bool
     columns: int = DAILY_RULES.word_length
     rows: int = 7
     closed: bool = False
@@ -101,7 +100,7 @@ class ResultsService:
     def _today(self) -> date:
         return self._clock().astimezone(PARIS).date()
 
-    async def ranking(self, day: date | None = None, *, page: int = 0) -> RankingPage:
+    async def ranking(self, day: date | None = None) -> DailyRanking:
         today = self._today()
         day = today if day is None else day
         if day > today:
@@ -111,41 +110,50 @@ class ResultsService:
         async with self._database.connect() as connection:
             rows = await connection.execute_fetchall(
                 """SELECT puzzle.id, puzzle.solution, puzzle.word_length, puzzle.max_attempts,
-                    puzzle.ignore_accents, puzzle.expand_ligatures, game.user_id, game.started_at, game.finished_at,
+                     puzzle.ignore_accents, puzzle.expand_ligatures, game.user_id, game.started_at, game.finished_at, game.status,
                     (SELECT COUNT(*) FROM daily_attempts WHERE day_id = game.day_id AND user_id = game.user_id) AS attempts
                 FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
-                WHERE puzzle.day = ? AND game.status = 'won'""",
-                (day.isoformat(),),
+                 WHERE puzzle.day = ? AND (
+                    game.status IN ('won', 'lost')
+                    OR (? AND game.status IN ('expired', 'in_progress') AND EXISTS (
+                        SELECT 1 FROM daily_attempts WHERE day_id = game.day_id AND user_id = game.user_id
+                    ))
+                 )""",
+                (day.isoformat(), closed),
             )
             if not rows:
-                return RankingPage(day, page, (), False, closed=closed)
-            ranked = list(_daily_ranks(rows))
-            offset = page * _RANKING_PAGE_SIZE
-            entries = ranked[offset:offset + _RANKING_PAGE_SIZE]
+                return DailyRanking(day, (), closed=closed)
+            ranked = list(_daily_ranks(row for row in rows if row["status"] == GameStatus.WON))
+            last_rank = len(ranked) + 1
+            ranked.extend(
+                RankedPlayer(
+                    int(row["user_id"]), last_rank, row["attempts"], None,
+                    status=GameStatus.LOST if row["status"] == GameStatus.LOST else GameStatus.EXPIRED,
+                )
+                for row in sorted(rows, key=lambda row: int(row["user_id"])) if row["status"] != GameStatus.WON
+            )
+            entries = ranked[:DAILY_RANKING_MINI_GRIDS]
             puzzle = rows[0]
             rules = _puzzle_rules(puzzle)
             words_by_player: dict[int, list[str]] = defaultdict(list)
-            if entries:
-                placeholders = ", ".join("?" for _ in entries)
-                attempts = await connection.execute_fetchall(
-                    f"SELECT user_id, word FROM daily_attempts WHERE day_id = ? AND user_id IN ({placeholders}) ORDER BY ordinal",
-                    (puzzle["id"], *(str(entry.player_id) for entry in entries)),
-                )
-                for attempt in attempts:
-                    words_by_player[int(attempt["user_id"])].append(attempt["word"])
+            placeholders = ", ".join("?" for _ in entries)
+            attempts = await connection.execute_fetchall(
+                f"SELECT user_id, word FROM daily_attempts WHERE day_id = ? AND user_id IN ({placeholders}) ORDER BY ordinal",
+                (puzzle["id"], *(str(entry.player_id) for entry in entries)),
+            )
+            for attempt in attempts:
+                words_by_player[int(attempt["user_id"])].append(attempt["word"])
 
-        cards = []
-        for entry in entries:
-            game = Game.restore(puzzle["solution"], rules, words_by_player[entry.player_id], status=GameStatus.WON)
-            cards.append(replace(entry, tiles=tuple(attempt.tiles for attempt in game.attempts)))
+        for index, entry in enumerate(entries):
+            game = Game.restore(puzzle["solution"], rules, words_by_player[entry.player_id], status=entry.status)
+            ranked[index] = replace(entry, tiles=tuple(attempt.tiles for attempt in game.attempts))
         first = last = None
-        if closed and page == 0:
-            if len(ranked) == 1 or ranked[0].rank != ranked[1].rank:
+        if closed:
+            if ranked[0].duration is not None and (len(ranked) == 1 or ranked[0].rank != ranked[1].rank):
                 first = ranked[0].player_id
             if len(ranked) > 1 and ranked[-1].rank != ranked[-2].rank:
                 last = ranked[-1].player_id
-        return RankingPage(day, page, tuple(cards), len(rows) > offset + _RANKING_PAGE_SIZE,
-                           rules.word_length, puzzle["max_attempts"], closed, first, last)
+        return DailyRanking(day, tuple(ranked), rules.word_length, puzzle["max_attempts"], closed, first, last)
 
     async def weekly_ranking(self, day: date | None = None, *, page: int = 0) -> WeeklyRankingPage:
         today = self._today()

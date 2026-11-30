@@ -12,7 +12,7 @@ from motus.game import DAILY_RULES, GameRules, GameStatus
 from motus.history import HistoryService
 from motus.panel_discord import ConsultView, MotusPanelButton, PanelDiscord, game_panel, help_command
 from motus.profile import ProfileService
-from motus.results import RankedPlayer, RankingPage, ResultsPage, ResultsService
+from motus.results import DailyRanking, RankedPlayer, ResultsPage, ResultsService
 from motus.results_discord import show_daily_results
 from motus.training import Difficulty, TrainingBoard, TrainingOptions, TrainingService
 from motus.training_discord import training_menu
@@ -31,7 +31,7 @@ def make_panel(database=None):
 async def test_consult_menu_publishes_daily_ranking_without_pinging_players():
     ui = make_panel()
     day = date(2026, 11, 29)
-    ui.results.ranking.return_value = RankingPage(day, 0, (RankedPlayer(456, 1, 2, timedelta(seconds=9)),), False)
+    ui.results.ranking.return_value = DailyRanking(day, (RankedPlayer(456, 1, 2, timedelta(seconds=9)),))
     interaction = interaction_for()
     view = ConsultView(ui, interaction.user.id)
     view.select._values = ["ranking"]
@@ -41,6 +41,7 @@ async def test_consult_menu_publishes_daily_ranking_without_pinging_players():
     ui.results.ranking.assert_awaited_once_with(None)
     interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
     reply = interaction.edit_original_response.await_args.kwargs
+    assert "view" not in reply
     field = reply["embed"].fields[0]
     assert field.inline and field.name == "#1 · 2/7 essais"
     assert field.value.startswith("<@456>\n") and field.value.endswith("\n*9 s*")

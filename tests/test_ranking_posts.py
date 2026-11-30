@@ -11,20 +11,20 @@ from motus.game import Tile
 from motus.grid_tiles import GridTiles, RANKING_TILES
 from motus.lexicon import Analysis, Entry, Lexicon
 from motus.ranking_phrases import DAILY_PHRASES, RankingPhrases
-from motus.ranking_discord import DailyRankingPosts, ranking_embed
-from motus.results import RankedPlayer, RankingPage, ResultsService
+from motus.ranking_discord import DailyRankingPosts, ranking_embeds
+from motus.results import DailyRanking, RankedPlayer, ResultsService
 
 
 def test_ranking_card_renders_four_color_only_grids_within_discord_limits():
     emojis = GridTiles(discord.PartialEmoji(name=name, id=18_300_000_000_000_000_000 + index)
                       for index, name in enumerate(RANKING_TILES.values()))
     played = ((Tile.PRESENT, Tile.ABSENT, Tile.ABSENT, Tile.CORRECT, Tile.ABSENT), (Tile.CORRECT,) * 5)
-    page = RankingPage(date(2026, 11, 29), 0, tuple(
+    ranking = DailyRanking(date(2026, 11, 29), tuple(
         RankedPlayer(18_000_000_000_000_000_000 + index, index + 1, 2, timedelta(seconds=19, microseconds=123456), played)
         for index in range(4)
-    ), True)
+    ))
 
-    card = ranking_embed(page, emojis)
+    card, = ranking_embeds(ranking, emojis)
 
     assert len(card.fields) == 4 and len(card) <= 6000
     for field in card.fields:
@@ -38,7 +38,7 @@ def test_ranking_card_renders_four_color_only_grids_within_discord_limits():
 
 
 @pytest.mark.asyncio
-async def test_wins_publish_new_rankings_and_midnight_publishes_a_single_final(tmp_path, monkeypatch):
+async def test_finished_games_publish_new_rankings_and_midnight_publishes_a_single_final(tmp_path, monkeypatch):
     database = Database(tmp_path / "motus.db")
     await database.initialize()
     async with database.transaction() as connection:
@@ -59,14 +59,16 @@ async def test_wins_publish_new_rankings_and_midnight_publishes_a_single_final(t
     for seen in range(7):
         await daily.play(11, "TABLE", day=loser.day, attempts_seen=seen, guild_id=10, channel_id=107)
     await publisher.sync(now)
-    panel_channel.send.assert_not_awaited()
+    panel_channel.send.assert_awaited_once()
+    loss = panel_channel.send.await_args.kwargs["embed"].fields[0]
+    assert loss.name == "#1 · 7/7 essais · Non trouvé" and loss.value.startswith("<@11>\n")
 
     monkeypatch.setitem(DAILY_PHRASES, 22, RankingPhrases(first="En tête !"))
-    monkeypatch.setitem(DAILY_PHRASES, 33, RankingPhrases(last="À demain !"))
+    monkeypatch.setitem(DAILY_PHRASES, 11, RankingPhrases(last="À demain !"))
     winner = await daily.open(22)
     await daily.play(22, "POMME", day=winner.day, attempts_seen=0, guild_id=20, channel_id=205)
     await publisher.sync(now)
-    panel_channel.send.assert_awaited_once()
+    assert panel_channel.send.await_count == 2
     initial = panel_channel.send.await_args.kwargs
     assert initial["embed"].description is None
     assert initial["allowed_mentions"].users is False
@@ -78,13 +80,14 @@ async def test_wins_publish_new_rankings_and_midnight_publishes_a_single_final(t
     restarted = DailyRankingPosts(client, database, results)
     await restarted.sync(now)
     await restarted.sync(now)
-    assert panel_channel.send.await_count == fallback_channel.send.await_count == 2
+    assert panel_channel.send.await_count == 3 and fallback_channel.send.await_count == 2
     for channel in (panel_channel, fallback_channel):
         payload = channel.send.await_args.kwargs
-        field, second = payload["embed"].fields
+        field, second, last = payload["embed"].fields
         assert field.name == "#1 · 1/7 essais"
         assert field.value.startswith("<@22>\n🟩🟩🟩🟩🟩\n")
         assert second.value.startswith("<@33>")
+        assert last.name == "#3 · 7/7 essais · Non trouvé" and last.value.startswith("<@11>")
         assert "<@11>" not in field.value and "POMME" not in field.value
         assert payload["embed"].description is None
         assert payload["allowed_mentions"].users is False
@@ -95,11 +98,48 @@ async def test_wins_publish_new_rankings_and_midnight_publishes_a_single_final(t
     await restarted.sync(now)
     await DailyRankingPosts(client, database, results).sync(now)
     await DailyRankingPosts(client, database, results).sync(now)
-    assert panel_channel.send.await_count == 3 and fallback_channel.send.await_count == 4
+    assert panel_channel.send.await_count == fallback_channel.send.await_count == 4
     assert fallback_channel.send.await_args_list[-2].kwargs["nonce"] == fallback_channel.send.await_args.kwargs["nonce"]
-    for channel in (panel_channel, fallback_channel):
+    for channel, nonce_count in ((panel_channel, 4), (fallback_channel, 3)):
         payload = channel.send.await_args.kwargs
         assert payload["embed"].title.endswith("· Final")
-        assert payload["embed"].description == "**Première place ·** <@22>\nEn tête !\n\n**Dernière place ·** <@33>\nÀ demain !"
-        assert len({call.kwargs["nonce"] for call in channel.send.await_args_list}) == 3
-    assert ranking_embed(await results.ranking(winner.day)).description == panel_channel.send.await_args.kwargs["embed"].description
+        assert payload["embed"].description == "**Première place ·** <@22>\nEn tête !\n\n**Dernière place ·** <@11>\nÀ demain !"
+        assert len({call.kwargs["nonce"] for call in channel.send.await_args_list}) == nonce_count
+    assert ranking_embeds(await results.ranking(winner.day))[0].description == panel_channel.send.await_args.kwargs["embed"].description
+
+
+@pytest.mark.asyncio
+async def test_final_is_published_when_only_an_unfinished_player_made_a_guess(tmp_path):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    now = datetime(2026, 11, 29, 22, 59, tzinfo=UTC)
+    lexicon = Lexicon([Entry(word, 1, (Analysis(word, "NOM"),)) for word in ("pomme", "table")], exclusions=("table",))
+    daily = DailyService(database, lexicon, clock=lambda: now)
+    client = Mock(spec=discord.Client)
+    channel = Mock(spec=discord.PartialMessageable)
+    channel.send.return_value = SimpleNamespace(id=1122)
+    client.get_partial_messageable.return_value = channel
+    publisher = DailyRankingPosts(client, database, ResultsService(database, clock=lambda: now))
+
+    board = await daily.open(11)
+    await daily.play(11, "TABLE", day=board.day, attempts_seen=0, guild_id=10, channel_id=107)
+    await publisher.sync(now)
+    channel.send.assert_not_awaited()
+
+    now += timedelta(minutes=1)
+    await publisher.sync(now)
+    channel.send.assert_awaited_once()
+    card = channel.send.await_args.kwargs["embed"]
+    assert card.title.endswith("· Final") and card.fields[0].name == "#1 · 1/7 essais · Non trouvé"
+
+
+def test_long_daily_ranking_displays_every_player_without_controls():
+    ids = range(18_000_000_000_000_000_000, 18_000_000_000_000_000_180)
+    ranking = DailyRanking(date(2026, 11, 29), tuple(RankedPlayer(player, 1, 7, None) for player in ids))
+
+    cards = ranking_embeds(ranking)
+
+    assert len(cards) > 1
+    assert all(len(card) <= 6000 and len(card.description or "") <= 4096 for card in cards)
+    rendered = "".join(str(card.to_dict()) for card in cards)
+    assert all(rendered.count(f"<@{player}>") == 1 for player in ids)
