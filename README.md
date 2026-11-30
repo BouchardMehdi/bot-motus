@@ -43,6 +43,36 @@ docker compose logs -f bot
 
 Lorsque les journaux indiquent que Motus est connecté, essayer `/motus` sur le serveur. `Ctrl+C` quitte le suivi des journaux. `docker compose down` arrête le bot et conserve le volume de données.
 
+## Sauvegarder et restaurer SQLite
+
+La commande `motus.backup save` crée un instantané cohérent pendant que Motus tourne, y compris quand SQLite utilise son journal WAL. Elle vérifie la copie et refuse d’écraser une sauvegarde existante. Garder une copie hors du VPS dans un emplacement privé, car elle contient les grilles et les identifiants Discord. [API de sauvegarde SQLite](https://www.sqlite.org/backup.html)
+
+Depuis le dossier du projet sur le VPS, créer une sauvegarde et la sortir du volume Docker.
+
+```bash
+umask 077
+nom="motus-$(date +%Y%m%d-%H%M%S).sqlite3"
+docker compose exec -T bot python -m motus.backup save "/app/data/$nom" &&
+  docker compose cp "bot:/app/data/$nom" "./$nom" &&
+  docker compose exec -T bot rm -- "/app/data/$nom"
+```
+
+La restauration remplace la base active. Sauvegarder d’abord son état actuel, arrêter Motus, puis utiliser le fichier à restaurer.
+
+```bash
+docker compose stop bot
+docker compose run --rm --no-deps -T bot sh -c '
+  set -eu
+  fichier=$(mktemp /app/data/motus-restore.XXXXXX)
+  trap "rm -f -- \"$fichier\"" EXIT
+  cat > "$fichier"
+  python -m motus.backup restore "$fichier"
+' < motus-sauvegarde.sqlite3 &&
+  docker compose up -d
+```
+
+Si la restauration signale des fichiers de journalisation, vérifier que Motus et les autres connexions SQLite sont bien arrêtés. Conserver la base et ses fichiers annexes ensemble avant d’intervenir. Les mêmes commandes sont utilisables en local avec `python -m motus.backup save sauvegarde.sqlite3` ou `python -m motus.backup restore sauvegarde.sqlite3` après avoir arrêté le bot pour la restauration. Elles utilisent le chemin `DATABASE_PATH` défini dans `.env`, ou `data/motus.db` par défaut.
+
 ## Administrer Motus depuis Discord
 
 Dans `.env`, renseigner `DISCORD_ADMIN_GUILD_ID` avec l’identifiant du serveur d’administration et `DISCORD_ADMIN_USER_ID` avec l’identifiant du compte autorisé. Redémarrer le bot pour synchroniser `/admin` sur ce serveur. Lorsque les deux champs sont vides, les commandes d’administration sont désactivées.
@@ -101,7 +131,7 @@ Le profil calcule les points à partir des parties sauvegardées avec `motus.sco
 
 Le classement affiche jusqu’à quatre mini-grilles, puis la liste des autres joueurs. Si Discord impose de répartir la liste sur plusieurs messages, la suite est publiée automatiquement. Les cases des essais inutilisés restent sombres. Les lettres des propositions sont masquées dans le classement.
 
-Chaque fois qu’un joueur termine sa partie, Motus publie un nouveau classement public dans le salon du panneau. Sur un serveur sans panneau, la première proposition de la journée réserve le salon de publication. À minuit, heure de Paris, Motus publie le classement final de la journée écoulée.
+Quand des joueurs terminent leur partie, Motus les regroupe dans la prochaine publication du classement du salon. Sur un serveur sans panneau, la première proposition de la journée réserve le salon de publication. À minuit, heure de Paris, Motus publie le classement final de la journée écoulée.
 
 **`/classement_hebdo`** ou **Consulter → Classement hebdomadaire** affiche publiquement la semaine en cours, du lundi au dimanche (heure de Paris). L’option **jour** sélectionne la semaine qui contient cette date. Le classement additionne les places quotidiennes et le plus petit total l’emporte. Une absence ou une défaite compte comme la dernière place du jour. Une journée sans joueur classé ne compte pas, et seuls les joueurs classés au moins une fois dans la semaine apparaissent. Les totaux identiques donnent des ex æquo.
 
@@ -110,7 +140,7 @@ Chaque lundi à minuit, heure de Paris, Motus publie le classement de la semaine
 Les annonces finales et les commandes qui consultent une période terminée peuvent afficher des phrases personnalisées pour la première et la dernière place. Les textes du quotidien et de l’hebdomadaire sont associés aux identifiants Discord dans `motus/ranking_phrases.py`. Une place partagée ne reçoit pas de phrase personnalisée. Avec un seul joueur classé, seule la première place est concernée.
 
 - **`/resultats`** réunit les parties terminées de tous les serveurs, de la plus récente à la plus ancienne. Sélectionner une partie affiche sa grille. Pendant la journée, les propositions détaillées sont réservées aux joueurs qui ont eux-mêmes trouvé le mot du jour. Les autres voient les couleurs, le statut et le nombre d’essais. Après minuit à Paris, utiliser l’option **jour** au format `JJ/MM/AAAA` pour consulter une journée passée et ses propositions.
-- **`/historique`** affiche cinq parties par page. Le filtre permet de voir tous les modes, le **Mot du jour**, l’**Entraînement** ou le **Duel**. Ouvrir une grille pour passer à la **Partie plus ancienne** ou à la **Partie plus récente** dans le même filtre. **Page d’essais** permet de parcourir les essais d’une même partie par groupes de sept. **Choisir une date** retrouve un ancien Mot du jour. Les parties quotidiennes inachevées d’une journée passée restent consultables.
+- **`/historique`** affiche cinq parties par page. Le filtre permet de voir tous les modes, le **Mot du jour**, l’**Entraînement** ou le **Duel**. Ouvrir une grille pour passer à la **Partie plus ancienne** ou à la **Partie plus récente** dans le même filtre. **Page d’essais** permet de parcourir les essais d’une même partie par groupes de sept. **Choisir une date** retrouve un ancien Mot du jour. Les parties quotidiennes inachevées d’une journée passée restent consultables. Si le mot du jour reprend une ancienne solution, les lettres et la solution de cette ancienne grille sont temporairement masquées dans l’historique et les résultats.
 
 Les deux commandes répondent en privé. Les boutons **Précédent** et **Suivant** permettent de parcourir les listes longues.
 

@@ -10,6 +10,10 @@ class ConfigurationError(ValueError):
     pass
 
 
+def database_path_from_environment() -> Path:
+    return Path(os.getenv("DATABASE_PATH", "").strip() or "data/motus.db")
+
+
 def _discord_id(name: str) -> int | None:
     value = os.getenv(name, "").strip()
     if not value:
@@ -48,5 +52,5 @@ class Settings:
         if log_level not in logging.getLevelNamesMapping():
             raise ConfigurationError("LOG_LEVEL doit être un niveau de journalisation valide.")
 
-        database_path = Path(os.getenv("DATABASE_PATH", "").strip() or "data/motus.db")
+        database_path = database_path_from_environment()
         return cls(token, guild_id, log_level, database_path, admin_guild_id, admin_user_id, feedback_channel_id)

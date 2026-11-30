@@ -47,7 +47,11 @@ def result_card(grid: ResultGrid, player_name: str, emojis: GridTiles | None = N
     if grid.solution is not None:
         description += f"\nMot à trouver · **{grid.solution}**"
 
-    footer = "Trouve le mot du jour ou attends minuit à Paris pour voir les propositions." if grid.words is None else ""
+    footer = ""
+    if grid.protected:
+        footer = "Les lettres de cette ancienne grille sont masquées jusqu’au prochain mot du jour."
+    elif grid.words is None:
+        footer = "Trouve le mot du jour ou attends minuit à Paris pour voir les propositions."
     return game_card(
         f"Motus #{result.number} · {result.day:%d/%m/%Y}", description,
         grid=grid_text(grid.tiles, columns=grid.word_length, row_count=result.limit, words=grid.words, emojis=emojis),

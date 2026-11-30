@@ -103,50 +103,56 @@ class DailyRankingPosts:
             await self._schedule_final(today - timedelta(days=1))
             self._scheduled_day = today
             self._retry_after = {key: retry for key, retry in self._retry_after.items() if key[2]}
+        batch: list[tuple[Row, DailyRanking]] = []
         async with self.database.connect() as connection:
+            # Les révisions et leur contenu doivent correspondre au même instant SQLite.
+            await connection.execute("BEGIN")
             pending = await connection.execute_fetchall(
-                """SELECT day, guild_id, channel_id, published_revision, revision, 0 AS final
+                """SELECT day, guild_id, channel_id, revision, 0 AS final
                 FROM daily_ranking_posts WHERE day = ? AND published_revision < revision
                 UNION ALL
-                SELECT day, guild_id, channel_id, 0, 1, 1 FROM daily_ranking_finals WHERE message_id IS NULL
+                SELECT day, guild_id, channel_id, 1, 1 FROM daily_ranking_finals WHERE message_id IS NULL
                 ORDER BY day, guild_id""",
                 (today.isoformat(),),
             )
-        rankings: dict[date, DailyRanking] = {}
-        for post in pending:
-            final = bool(post["final"])
-            key = post["day"], post["guild_id"], final
-            if monotonic() < self._retry_after.get(key, 0):
-                continue
-            day = date.fromisoformat(post["day"])
-            for revision in range(post["published_revision"] + 1, post["revision"] + 1):
+            rankings: dict[date, DailyRanking] = {}
+            for post in pending:
+                day = date.fromisoformat(post["day"])
+                key = post["day"], post["guild_id"], bool(post["final"])
+                if monotonic() < self._retry_after.get(key, 0):
+                    continue
                 try:
                     if day not in rankings:
-                        rankings[day] = await self.service.ranking(day)
-                    ranking = rankings[day]
-                    if ranking.closed != final:
-                        break
-                    message_id = await self._publish(post, ranking, revision)
+                        rankings[day] = await self.service.ranking(day, snapshot=connection)
                 except ResultsError:
                     self._retry_after[key] = monotonic() + 60
-                    break
-                except discord.HTTPException as error:
-                    logger.warning("Classement du %s indisponible dans le salon %s (%s).", day, post["channel_id"], error.status)
-                    self._retry_after[key] = monotonic() + 60
-                    break
-                async with self.database.transaction() as connection:
-                    if final:
-                        await connection.execute(
-                            "UPDATE daily_ranking_finals SET message_id = ? WHERE day = ? AND guild_id = ?",
-                            (str(message_id), *key[:2]),
-                        )
-                    else:
-                        await connection.execute(
-                            """UPDATE daily_ranking_posts SET message_id = ?, published_revision = ?
-                            WHERE day = ? AND guild_id = ? AND published_revision < ?""",
-                            (str(message_id), revision, *key[:2], revision),
-                        )
-                self._retry_after.pop(key, None)
+                    continue
+                if rankings[day].closed == key[2]:
+                    batch.append((post, rankings[day]))
+
+        for post, ranking in batch:
+            final = bool(post["final"])
+            key = post["day"], post["guild_id"], final
+            revision = post["revision"]
+            try:
+                message_id = await self._publish(post, ranking, revision)
+            except discord.HTTPException as error:
+                logger.warning("Classement du %s indisponible dans le salon %s (%s).", ranking.day, post["channel_id"], error.status)
+                self._retry_after[key] = monotonic() + 60
+                continue
+            async with self.database.transaction() as connection:
+                if final:
+                    await connection.execute(
+                        "UPDATE daily_ranking_finals SET message_id = ? WHERE day = ? AND guild_id = ?",
+                        (str(message_id), *key[:2]),
+                    )
+                else:
+                    await connection.execute(
+                        """UPDATE daily_ranking_posts SET message_id = ?, published_revision = ?
+                        WHERE day = ? AND guild_id = ? AND published_revision < ?""",
+                        (str(message_id), revision, *key[:2], revision),
+                    )
+            self._retry_after.pop(key, None)
 
     async def _schedule_final(self, day: date) -> None:
         async with self.database.transaction() as connection:

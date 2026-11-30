@@ -47,7 +47,7 @@ class MotusBot(discord.Client):
             )
             self.tree.add_command(commands, guild=self.admin_guild)
         self.duel_ui = DuelDiscord(self, duels)
-        results = ResultsService(daily.database)
+        results = ResultsService(daily)
         self.ranking_posts = DailyRankingPosts(self, daily.database, results)
         self.weekly_ranking_posts = WeeklyRankingPosts(self, daily.database, results)
         history = HistoryService(daily.database, results, training, duels)
