@@ -70,7 +70,7 @@ async def test_legacy_daily_board_recovers_then_new_day_expands_ligatures(daily)
     assert won.status is GameStatus.WON and won.attempts[0].word == "CŒURS"
 
     clock[0] += timedelta(days=1)
-    results = ResultsService(service.database, clock=lambda: clock[0])
+    results = ResultsService(service, clock=lambda: clock[0])
     assert (await results.history_grid(123, legacy.day)).words == ("CŒURS",)
     current = await service.open(123)
     assert current.rules == DAILY_RULES

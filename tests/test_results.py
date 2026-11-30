@@ -20,7 +20,7 @@ async def services(tmp_path):
     clock = [datetime(2026, 11, 27, 22, 59, tzinfo=UTC)]
     lexicon = Lexicon([Entry(word, 1, (Analysis(word, "NOM"),)) for word in ("pomme", "table")], exclusions=("table",))
     daily = DailyService(database, lexicon, clock=lambda: clock[0])
-    results = ResultsService(database, clock=lambda: clock[0])
+    results = ResultsService(daily, clock=lambda: clock[0])
     return daily, results, clock
 
 
@@ -153,7 +153,7 @@ async def test_closed_rankings_find_last_player_beyond_the_first_page(services):
 
 
 @pytest.mark.asyncio
-async def test_current_day_permissions_and_release_at_midnight(services):
+async def test_current_day_permissions_and_protection_when_a_solution_repeats(services):
     daily, results, clock = services
     winner = await play(daily, 123, "TABLE", "POMME")
     await play(daily, 234, *(["TABLE"] * 7))
@@ -179,11 +179,24 @@ async def test_current_day_permissions_and_release_at_midnight(services):
         await results.results(winner.day + timedelta(days=1))
 
     clock[0] += timedelta(minutes=1)
-    revealed = await results.result_grid(234, 123, winner.day)
-    assert revealed.words == ("TABLE", "POMME")
-    assert revealed.solution == "POMME"
+    for grid in (
+        await results.result_grid(234, 123, winner.day),
+        await results.history_grid(123, winner.day),
+    ):
+        assert grid.protected and grid.words is None and grid.solution is None
+        assert grid.tiles[-1] == (Tile.CORRECT,) * 5
     today = await play(daily, 890, "POMME")
     assert (await results.result_grid(123, 890, today.day)).words is None
+
+    lexicon = Lexicon([Entry("route", 1, (Analysis("route", "NOM"),))])
+    clock[0] += timedelta(days=1)
+    updated_daily = DailyService(daily.database, lexicon, clock=lambda: clock[0])
+    updated_results = ResultsService(updated_daily, clock=lambda: clock[0])
+    for grid in (
+        await updated_results.result_grid(234, 123, winner.day),
+        await updated_results.history_grid(123, winner.day),
+    ):
+        assert not grid.protected and grid.words == ("TABLE", "POMME") and grid.solution == "POMME"
 
 
 @pytest.mark.asyncio
@@ -199,14 +212,14 @@ async def test_history_contains_only_older_personal_games_before_expiry_is_saved
     page = await results.history(123)
     assert [entry.player_id for entry in page.entries] == [123]
     assert page.entries[0].status is GameStatus.EXPIRED
-    assert (await results.history_grid(123, previous.day)).words == ("TABLE",)
-    assert (await results.history_grid(234, previous.day)).words == ("POMME",)
-    with pytest.raises(ResultsError, match="pas joué"):
-        await results.history_grid(456, previous.day)
-
     async with daily.database.connect() as connection:
         statuses = await connection.execute_fetchall("SELECT status FROM daily_games WHERE user_id = '123'")
         assert [row["status"] for row in statuses] == ["in_progress"]
+
+    assert (await results.history_grid(123, previous.day)).protected
+    assert (await results.history_grid(234, previous.day)).protected
+    with pytest.raises(ResultsError, match="pas joué"):
+        await results.history_grid(456, previous.day)
 
 
 @pytest.mark.asyncio

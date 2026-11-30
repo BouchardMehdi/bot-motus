@@ -2,14 +2,16 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import groupby
 from sqlite3 import Row
 
-from .daily import PARIS
-from .database import Database
-from .game import DAILY_RULES, Game, GameRules, GameStatus, Tile
+from aiosqlite import Connection
+
+from .daily import PARIS, DailyService
+from .game import DAILY_RULES, Game, GameRules, GameStatus, Tile, normalize_word
 
 _PAGE_SIZE = 8
 DAILY_RANKING_MINI_GRIDS = 4
@@ -47,6 +49,7 @@ class ResultGrid:
     words: tuple[str, ...] | None
     word_length: int = DAILY_RULES.word_length
     solution: str | None = None
+    protected: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,21 +96,22 @@ def week_start(day: date) -> date:
 
 
 class ResultsService:
-    def __init__(self, database: Database, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
-        self._database = database
+    def __init__(self, daily: DailyService, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
+        self._daily = daily
+        self._database = daily.database
         self._clock = clock
 
     def _today(self) -> date:
         return self._clock().astimezone(PARIS).date()
 
-    async def ranking(self, day: date | None = None) -> DailyRanking:
+    async def ranking(self, day: date | None = None, *, snapshot: Connection | None = None) -> DailyRanking:
         today = self._today()
         day = today if day is None else day
         if day > today:
             raise ResultsError("Cette journée n’a pas encore commencé.")
         closed = day < today
 
-        async with self._database.connect() as connection:
+        async with (nullcontext(snapshot) if snapshot is not None else self._database.connect()) as connection:
             rows = await connection.execute_fetchall(
                 """SELECT puzzle.id, puzzle.solution, puzzle.word_length, puzzle.max_attempts,
                      puzzle.ignore_accents, puzzle.expand_ligatures, game.user_id, game.started_at, game.finished_at, game.status,
@@ -240,11 +244,13 @@ class ResultsService:
         return self._page(None, page, rows, _HISTORY_PAGE_SIZE)
 
     async def result_grid(self, viewer_id: int, player_id: int, day: date) -> ResultGrid:
-        today = self._today()
+        now = self._clock()
+        today = now.astimezone(PARIS).date()
         if day > today:
             raise ResultsError("Cette journée n’a pas encore commencé.")
 
-        async with self._database.connect() as connection:
+        historical = day < today
+        async with (self._database.transaction() if historical else self._database.connect()) as connection:
             rows = await connection.execute_fetchall(
                 """SELECT puzzle.*, game.user_id, game.status, game.finished_at, viewer.status AS viewer_status,
                     attempt.word AS attempt_word
@@ -255,16 +261,18 @@ class ResultsService:
                 ORDER BY attempt.ordinal""",
                 (str(viewer_id), day.isoformat(), str(player_id)),
             )
-        if not rows:
-            raise ResultsError("Ce joueur n’a pas de partie terminée pour cette journée.")
-        reveal_words = day < today or rows[0]["viewer_status"] == GameStatus.WON
-        return self._grid(rows, reveal_words=reveal_words)
+            if not rows:
+                raise ResultsError("Ce joueur n’a pas de partie terminée pour cette journée.")
+            if historical:
+                return await self._historical_grid(connection, rows, now)
+            return self._grid(rows, reveal_words=rows[0]["viewer_status"] == GameStatus.WON)
 
     async def history_grid(self, player_id: int, day: date) -> ResultGrid:
-        if day >= self._today():
+        now = self._clock()
+        if day >= now.astimezone(PARIS).date():
             raise ResultsError("Le mot du jour en cours est disponible avec `/motus`.")
 
-        async with self._database.connect() as connection:
+        async with self._database.transaction() as connection:
             rows = await connection.execute_fetchall(
                 """SELECT puzzle.*, game.user_id, game.status, game.finished_at, attempt.word AS attempt_word
                 FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
@@ -273,9 +281,15 @@ class ResultsService:
                 ORDER BY attempt.ordinal""",
                 (day.isoformat(), str(player_id)),
             )
-        if not rows:
-            raise ResultsError("Tu n’as pas joué de partie ce jour-là.")
-        return self._grid(rows, reveal_words=True)
+            if not rows:
+                raise ResultsError("Tu n’as pas joué de partie ce jour-là.")
+            return await self._historical_grid(connection, rows, now)
+
+    async def _historical_grid(self, connection: Connection, rows: list[Row], now: datetime) -> ResultGrid:
+        # Réserve le mot avant de révéler une ancienne solution, même avant la première partie du jour.
+        current_key = await self._daily.current_solution_key(connection, now=now)
+        protected = normalize_word(rows[0]["solution_key"], ignore_accents=True) == current_key
+        return replace(self._grid(rows, reveal_words=not protected), protected=protected)
 
     @staticmethod
     def _page(day: date | None, index: int, rows: list[Row], size: int) -> ResultsPage:

@@ -46,7 +46,7 @@ async def test_finished_games_publish_new_rankings_and_midnight_publishes_a_sing
     now = datetime(2026, 11, 29, 22, 59, tzinfo=UTC)
     lexicon = Lexicon([Entry(word, 1, (Analysis(word, "NOM"),)) for word in ("pomme", "table")], exclusions=("table",))
     daily = DailyService(database, lexicon, clock=lambda: now)
-    results = ResultsService(database, clock=lambda: now)
+    results = ResultsService(daily, clock=lambda: now)
     client = Mock(spec=discord.Client)
     panel_channel = Mock(spec=discord.PartialMessageable)
     fallback_channel = Mock(spec=discord.PartialMessageable)
@@ -119,7 +119,7 @@ async def test_final_is_published_when_only_an_unfinished_player_made_a_guess(tm
     channel = Mock(spec=discord.PartialMessageable)
     channel.send.return_value = SimpleNamespace(id=1122)
     client.get_partial_messageable.return_value = channel
-    publisher = DailyRankingPosts(client, database, ResultsService(database, clock=lambda: now))
+    publisher = DailyRankingPosts(client, database, ResultsService(daily, clock=lambda: now))
 
     board = await daily.open(11)
     await daily.play(11, "TABLE", day=board.day, attempts_seen=0, guild_id=10, channel_id=107)
@@ -143,3 +143,42 @@ def test_long_daily_ranking_displays_every_player_without_controls():
     assert all(len(card) <= 6000 and len(card.description or "") <= 4096 for card in cards)
     rendered = "".join(str(card.to_dict()) for card in cards)
     assert all(rendered.count(f"<@{player}>") == 1 for player in ids)
+
+
+@pytest.mark.asyncio
+async def test_pending_revisions_are_combined_and_a_new_win_remains_pending(tmp_path):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    now = datetime(2026, 11, 29, 22, 59, tzinfo=UTC)
+    lexicon = Lexicon([Entry("pomme", 1, (Analysis("pomme", "NOM"),))])
+    daily = DailyService(database, lexicon, clock=lambda: now)
+    client = Mock(spec=discord.Client)
+    channel = Mock(spec=discord.PartialMessageable)
+    client.get_partial_messageable.return_value = channel
+    publisher = DailyRankingPosts(client, database, ResultsService(daily, clock=lambda: now))
+
+    async def win(player):
+        board = await daily.open(player)
+        await daily.play(player, "POMME", day=board.day, attempts_seen=0, guild_id=10, channel_id=107)
+
+    for player in (11, 22, 33):
+        await win(player)
+
+    async def send_with_new_result(**kwargs):
+        await win(44)
+        return SimpleNamespace(id=1122)
+
+    channel.send.side_effect = send_with_new_result
+    await publisher.sync(now)
+    channel.send.assert_awaited_once()
+    assert len(channel.send.await_args.kwargs["embed"].fields) == 3
+    async with database.connect() as connection:
+        state, = await connection.execute_fetchall("SELECT published_revision, revision FROM daily_ranking_posts")
+        assert tuple(state) == (3, 4)
+
+    channel.send.side_effect = None
+    channel.send.return_value = SimpleNamespace(id=1123)
+    await publisher.sync(now)
+    await publisher.sync(now)
+    assert channel.send.await_count == 2
+    assert len(channel.send.await_args.kwargs["embed"].fields) == 4
