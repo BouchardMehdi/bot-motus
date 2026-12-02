@@ -38,6 +38,8 @@ def training_card(board: TrainingBoard, emojis: GridTiles | None = None, *, play
                    f"-# {rules.word_length} lettres · {_DIFFICULTY[board.options.difficulty]} · Accents {accents}")
     if board.protected:
         return game_card(title, f"{description}\nGrille momentanément indisponible.")
+    if board.solution is not None:
+        description += f"\nMot à trouver · **{board.solution}**"
 
     row_count = len(board.attempts) if board.page else min(PAGE_SIZE, limit or PAGE_SIZE)
     first = board.count - board.page * PAGE_SIZE - len(board.attempts) + 1

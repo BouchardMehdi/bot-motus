@@ -69,6 +69,7 @@ class TrainingBoard:
     page: int
     protected: bool = False
     keyboard: dict[str, Tile] | None = None
+    solution: str | None = None
 
     @property
     def last_page(self) -> int:
@@ -228,6 +229,7 @@ class TrainingService:
         count = row["attempt_count"]
         page = max(0, min(page, (count - 1) // PAGE_SIZE))
         protected = await self._protected(connection, row, now)
+        status = GameStatus(row["status"])
         attempts = ()
         keyboard = None
         options = _options(row)
@@ -245,7 +247,8 @@ class TrainingService:
                     (Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in played),
                     ignore_accents=options.rules.ignore_accents,
                 )
-        return TrainingBoard(row["id"], options, GameStatus(row["status"]), count, attempts, page, protected, keyboard)
+        solution = row["solution"].upper() if not protected and status in (GameStatus.LOST, GameStatus.ABANDONED) else None
+        return TrainingBoard(row["id"], options, status, count, attempts, page, protected, keyboard, solution)
 
     @staticmethod
     async def _active(connection: Connection, user_id: int) -> Row | None:
