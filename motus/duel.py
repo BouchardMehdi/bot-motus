@@ -62,6 +62,7 @@ class DuelPlayer:
     best_correct: int = 0
     best_present: int = 0
     share_hidden_attempts: int | None = None
+    sharing_configured: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -395,17 +396,22 @@ class DuelService:
                 hidden_attempts=(player.share_hidden_attempts or 0) if shared else 0, shared=shared,
             )
 
-    async def set_grid_sharing(self, guild: int, number: int, user: int, hidden_attempts: int | None) -> None:
+    async def sharing_preference(self, user: int) -> int | None:
+        async with self._database.connect() as connection:
+            rows = await connection.execute_fetchall(
+                "SELECT hidden_attempts FROM duel_sharing_preferences WHERE user_id = ?", (str(user),),
+            )
+        return rows[0]["hidden_attempts"] if rows else None
+
+    async def set_sharing_preference(self, user: int, hidden_attempts: int | None, *, first_only: bool = False) -> None:
         if hidden_attempts is not None and not 0 <= hidden_attempts <= 2**53 - 1:
             raise DuelError("Choisis un nombre d’essais à masquer valide.")
         async with self._database.transaction() as connection:
-            row = await self._duel(connection, guild, number, self._now())
-            if row["status"] not in (DuelStatus.WAITING, DuelStatus.RUNNING, DuelStatus.FINISHED):
-                raise DuelError("Ce duel n’est plus disponible.")
-            await self._player(connection, number, user)
             await connection.execute(
-                "UPDATE duel_players SET share_hidden_attempts = ? WHERE duel_id = ? AND user_id = ?",
-                (hidden_attempts, number, str(user)),
+                """INSERT INTO duel_sharing_preferences (user_id, hidden_attempts) VALUES (?, ?)
+                ON CONFLICT (user_id) DO UPDATE SET hidden_attempts = excluded.hidden_attempts
+                WHERE NOT ?""",
+                (str(user), hidden_attempts, first_only),
             )
 
     async def play(
@@ -583,12 +589,16 @@ class DuelService:
 
     @staticmethod
     async def _players(connection: Connection, number: int) -> tuple[DuelPlayer, ...]:
-        rows = await connection.execute_fetchall("SELECT * FROM duel_players WHERE duel_id = ? ORDER BY rowid", (number,))
+        rows = await connection.execute_fetchall(
+            _PLAYERS_WITH_SHARING + " WHERE player.duel_id = ? ORDER BY player.rowid", (number,),
+        )
         return tuple(_player(row) for row in rows)
 
     @staticmethod
     async def _player(connection: Connection, number: int, user: int) -> DuelPlayer:
-        rows = await connection.execute_fetchall("SELECT * FROM duel_players WHERE duel_id = ? AND user_id = ?", (number, str(user)))
+        rows = await connection.execute_fetchall(
+            _PLAYERS_WITH_SHARING + " WHERE player.duel_id = ? AND player.user_id = ?", (number, str(user)),
+        )
         if not rows:
             raise DuelError("Ce joueur ne participe pas au duel.")
         return _player(rows[0])
@@ -613,10 +623,18 @@ def _time(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value is not None else None
 
 
+_PLAYERS_WITH_SHARING = """
+SELECT player.*, preference.user_id IS NOT NULL AS sharing_configured,
+    CASE WHEN preference.user_id IS NULL THEN player.share_hidden_attempts
+        ELSE preference.hidden_attempts END AS effective_sharing
+FROM duel_players AS player LEFT JOIN duel_sharing_preferences AS preference USING (user_id)
+"""
+
+
 def _player(row: Row) -> DuelPlayer:
     return DuelPlayer(
         int(row["user_id"]), GameStatus(row["status"]), row["attempt_count"], _time(row["finished_at"]), row["rank"],
-        row["best_correct"], row["best_present"], row["share_hidden_attempts"],
+        row["best_correct"], row["best_present"], row["effective_sharing"], bool(row["sharing_configured"]),
     )
 
 

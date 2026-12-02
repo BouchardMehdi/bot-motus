@@ -86,8 +86,8 @@ Dans `.env`, renseigner `DISCORD_ADMIN_GUILD_ID` avec l’identifiant du serveur
 ## Installer le panneau de jeu
 
 1. Dans un salon comme `#motus`, lancer `/aide` avec la permission **Gérer le serveur**. Motus doit pouvoir voir le salon, envoyer des messages, intégrer des liens et lire l’historique.
-2. Cliquer sur **Publier le panneau**, puis épingler le message public. Il y a un panneau par serveur. Si le message est supprimé, un administrateur peut le republier depuis `/aide`.
-3. Les joueurs cliquent sur **Mot du jour**, **Entraînement** ou **Duel**. Les grilles restent privées. **Consulter** donne accès aux profils, aux résultats, à l’historique et aux règles.
+2. Cliquer sur **Publier le panneau**, puis épingler le message public. Pour actualiser ou déplacer le panneau, relancer `/aide` et cliquer sur **Publier le panneau** dans le salon voulu. Motus publie le nouveau message et retire l’ancien. Les futures annonces suivent le salon du panneau.
+3. Les joueurs cliquent sur **Mot du jour**, **Défi du week-end**, **Entraînement** ou **Duel**. Les grilles s’ouvrent en privé. **Consulter** donne accès au profil, au bilan privé, aux résultats, aux classements, à l’historique et aux règles.
 
 Le panneau conserve ses boutons après un redémarrage. **Mot du jour** ouvre la partie du jour au moment du clic. **Entraînement** reprend une partie en cours ou propose de choisir ses réglages. **Duel** permet de créer un salon, de rejoindre un salon visible et de retrouver ses duels actifs. Les commandes restent disponibles comme raccourcis, dont `/aide` et `/regles`.
 
@@ -184,7 +184,7 @@ Le délai et les propositions survivent au redémarrage. Les boutons du salon re
 
 Après un duel, un participant peut cliquer sur **Revanche** pour ouvrir un salon d’attente dans le même canal. Ce premier clic confirme sa place. Les autres anciens participants cliquent sur **Confirmer ma place** dans le nouveau salon ou sur **Revanche** dans les résultats. Le créateur peut lancer la partie à partir de deux confirmations. Motus reprend les réglages du duel précédent et tire un autre mot.
 
-Le bouton **Partage de ma grille**, sur ta grille privée, règle ce que les autres peuvent consulter dans **Voir les grilles** après le duel. Tu peux choisir **Grille privée**, **Grille complète** ou **Premiers essais masqués** et indiquer combien d’essais masquer à partir du premier. Les nouvelles grilles sont privées par défaut. Les grilles déjà enregistrées gardent leur visibilité jusqu’à ce que leur propriétaire la modifie. Le réglage s’applique aux nouvelles consultations et les résultats du duel restent visibles.
+`/duel partage` enregistre dans ton profil ce que les autres peuvent consulter dans **Voir les grilles** à la fin de tes duels. Choisis **Grille privée**, **Grille complète** ou **Premiers essais masqués** avec le nombre d’essais à cacher depuis le début. Le bouton **Partage de ma grille** apparaît sur ta grille tant que tu n’as jamais enregistré de préférence. Avant ce premier réglage, les nouvelles grilles sont privées et les anciennes conservent leur visibilité. Ensuite, la dernière préférence s’applique à chaque nouvelle consultation de tes grilles, y compris celles de tes anciens duels. Les résultats restent visibles.
 
 Dans `/profil`, la victoire en duel est réservée au premier joueur classé qui a trouvé le mot. Les temps moyen et record portent sur les résolutions réussies, regroupées par réglages. Le profil affiche les quatre configurations réussies les plus récentes.
 
