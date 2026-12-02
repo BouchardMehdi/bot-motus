@@ -224,6 +224,10 @@ essai = partie.play("PORTE", is_allowed=lexique.daily_validator())
 
 Pour ajouter une graphie ou une analyse, éditer `words/inclusions.tsv`. Les colonnes sont le mot, le lemme, le code grammatical, le genre, le nombre et, si nécessaire, les codes verbaux séparés par une virgule. Pour retirer une graphie des solutions de tous les modes, l’ajouter dans `words/exclusions.txt`. Régénérer le lexique après une modification de ces deux fichiers. `words/exclusions-quotidien.txt` retire une graphie des solutions et des propositions du seul Mot du jour. Ce fichier est lu au démarrage. Ces exclusions s’appliquent aussi aux équivalents sans accents.
 
+Le générateur repère dans `words/emprunts.txt` les emprunts à filtrer dans les solutions et les propositions de tous les modes. Il conserve les lemmes dont les formes totalisent au moins cinq occurrences par million dans Lexique 4.15. `words/emprunts-usuels.txt` conserve aussi des termes connus en France et moins fréquents dans ce corpus, notamment des noms de plats, d’instruments et d’outils. Les formes fléchies suivent le choix de leur lemme. Une graphie reste jouable si elle a un autre lemme admis. Régénérer le lexique après toute modification de ces listes.
+
+La liste des emprunts s’appuie sur les étymologies renseignées dans le Wiktionnaire, complétées par les signalements vérifiés. Les mots hérités du latin populaire et du français ancien restent jouables. Les étymologies absentes ou insuffisamment détaillées nécessitent une vérification manuelle. Pour régénérer la liste des candidats, utiliser `python -m scripts.extract_loanwords --wiktionnaire frwiktionary-20261201-pages-articles.xml.bz2 --archive Lexique415.zip`.
+
 Lexique provient d’un corpus de sous-titres. Sa couverture dépend du corpus et ses étiquettes peuvent contenir des erreurs. Les mots composés avec espaces, traits d’union ou apostrophes sont écartés par les règles de saisie. Les sigles, abréviations et noms propres sont incomplètement identifiés par la source. Les exclusions manuelles complètent le filtrage. Dans les modes configurables, l’option autorisant les noms propres pour le tirage s’applique aux analyses explicitement renseignées avec `NOM:pro`.
 
 ### Signaler une solution
@@ -232,7 +236,7 @@ Lexique provient d’un corpus de sous-titres. Sa couverture dépend du corpus e
 
 Le vote est commun aux trois modes et à tous les serveurs. Chaque joueur éligible a une voix par mot, qu’il peut modifier jusqu’au retrait. Le retrait demande au minimum trois voix favorables et la majorité absolue des joueurs éligibles au moment du vote. Il s’applique aux futurs tirages. Les parties déjà commencées et la validation des propositions suivent leurs règles habituelles.
 
-Les emprunts attestés en français restent admis selon les filtres usuels. Les graphies douteuses relevées en jeu peuvent être écartées du tirage dans `words/exclusions.txt` ou par un vote. La liste initiale écarte notamment `ruska` à la suite du signalement. L’origine d’une graphie et son usage en français demandent une vérification lexicographique.
+Les votes permettent d’écarter une graphie des futurs tirages. Les signalements étymologiques vérifiés servent aussi à compléter la liste des emprunts à retirer du dictionnaire.
 
 ## Arborescence
 

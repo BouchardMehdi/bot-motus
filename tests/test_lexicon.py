@@ -5,12 +5,14 @@ import pytest
 
 from motus.game import DAILY_RULES, Game, GameRules, normalize_word
 from motus.lexicon import Analysis, Entry, Lexicon, SolutionFilters
+from scripts.extract_loanwords import french_etymologies, inflection_bases, is_loanword, write_loanwords
 from scripts.generate_dictionary import (
     SOURCE_COLUMNS,
     build_entries,
     generate,
     read_inclusions,
     read_lexique,
+    remove_loanwords,
     write_dictionary,
 )
 
@@ -123,3 +125,75 @@ def test_generator_rejects_unverified_archive(tmp_path):
         generate(BytesIO(b"archive modifiee"), path, tmp_path)
 
     assert path.read_bytes() == b"fichier existant"
+
+
+@pytest.mark.parametrize(("etymology", "expected"), [
+    (": De l’{{étyl|ar|fr}}.", True),
+    (": Emprunté à l’{{étyl|it|fr}}.\n:* Étymon plus ancien en {{étyl|la|fr}}.", True),
+    (": Emprunté au {{étyl|la|fr|item}}.", True),
+    (": Du {{étyl|fro|fr}}, venant du {{étyl|la|fr}}.", False),
+    (": Du {{étyl|latin populaire|fr}}.", False),
+    (": {{siècle|lang=fr|XII}} Emprunté au {{étyl|la|fr|restare}}.", False),
+    (": Du {{étyl|la|fr|quare}}.\n: De l’{{étyl|en|fr|car}}.", False),
+])
+def test_extract_loanwords_uses_french_etymologies_and_keeps_mixed_homonyms(etymology, expected):
+    wikitext = (
+        "== {{langue|fr}} ==\n=== {{S|étymologie}} ===\n" + etymology
+        + "\n=== {{S|nom|fr}} ===\n# Définition.\n== {{langue|en}} ==\n"
+        "=== {{S|étymologie}} ===\n: {{étyl|en|fr}}.\n"
+    )
+    assert is_loanword(french_etymologies(wikitext)) is expected
+
+
+def test_filtered_lexicon_rejects_loanwords_and_their_inflections(tmp_path):
+    entries = [
+        Entry("pulle", 0.1, (Analysis("pulle", "NOM"),)),
+        Entry("pullé", 0.1, (Analysis("puller", "VER"),)),
+        Entry("bosses", 1, (Analysis("bosse", "NOM"), Analysis("boss", "NOM"))),
+    ]
+    filtered = remove_loanwords(entries, {"pulle", "puller", "boss"})
+    assert filtered == (Entry("bosses", 1, (Analysis("bosse", "NOM"),)),)
+    path = tmp_path / "lexique.json.gz"
+    write_dictionary(path, filtered, set())
+    lexicon = Lexicon.load(path)
+    assert not lexicon.validator(DAILY_RULES)("PULLE")
+    assert not lexicon.validator(GameRules(5, 7, ignore_accents=False))("PULLÉ")
+    assert "pulle" not in lexicon.daily_solutions()
+    assert lexicon.validator(GameRules(6, 7))("BOSSES")
+
+
+def test_lexicon_keeps_common_loanwords_and_usual_names():
+    entries = [
+        Entry("pizza", 6, (Analysis("pizza", "NOM", frequency=4.5),)),
+        Entry("pizzas", 1, (Analysis("pizza", "NOM", frequency=0.5),)),
+        Entry("piano", 0.1, (Analysis("piano", "NOM", frequency=0.1),)),
+        Entry("pianos", 0.1, (Analysis("piano", "NOM", frequency=0.1),)),
+        Entry("fitna", 60, (Analysis("fitna", "NOM", frequency=0.003), Analysis("fitna", "NOM:pro", frequency=60))),
+        Entry("pulle", 8, (Analysis("pulle", "NOM", frequency=4), Analysis("pulle", "ADJ", frequency=4))),
+    ]
+    filtered = remove_loanwords(entries, {"pizza", "piano", "fitna", "pulle"}, {"piano"})
+    assert tuple(entry.word for entry in filtered) == ("pizza", "pizzas", "piano", "pianos")
+
+
+def test_extract_loanwords_links_inflections_only_when_they_have_no_independent_definition():
+    wikitext = (
+        "== {{langue|fr}} ==\n=== {{S|nom|fr|flexion}} ===\n"
+        "# ''Pluriel de'' [[pullover#fr|pullover]].\n"
+        "#* Exemple.\n"
+    )
+    assert inflection_bases(wikitext) == {"pullover"}
+    assert not inflection_bases(wikitext + "=== {{S|verbe|fr}} ===\n# Autre emploi.\n")
+
+
+def test_extract_loanwords_preserves_lowercase_words_with_an_unrelated_proper_name(tmp_path):
+    etymology = "== {{langue|fr}} ==\n=== {{S|étymologie}} ===\n: De l’{{étyl|en|fr}}.\n"
+    articles = [
+        ("main", etymology + "=== {{S|nom-pr|fr}} ===\n'''Main'''\n# Nom de rue."),
+        ("pullover", etymology + "=== {{S|nom|fr}} ===\n'''pullover'''\n# Vêtement."),
+        ("pullovers", "== {{langue|fr}} ==\n=== {{S|nom|fr|flexion}} ===\n'''pullovers'''\n# ''Pluriel de'' [[pullover]]."),
+    ]
+    output = tmp_path / "emprunts.txt"
+    write_loanwords(articles, output)
+    words = output.read_text(encoding="utf-8").splitlines()
+    assert "main" not in words
+    assert {"pullover", "pullovers"}.issubset(words)

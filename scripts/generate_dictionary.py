@@ -10,7 +10,7 @@ import shutil
 import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
-from dataclasses import astuple
+from dataclasses import astuple, replace
 from itertools import chain
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryFile
@@ -27,6 +27,9 @@ SOURCE_MEMBER = "Lexique 415/Lexique4.15.txt"
 SOURCE_COLUMNS = (
     "1_Mot", "4_Lemme", "5_Cgram", "7_Genre", "8_Nombre", "9_InfoVER", "10_FreqMot", "11_FreqOrtho"
 )
+LOANWORDS_FILENAME = "emprunts.txt"
+USUAL_LOANWORDS_FILENAME = "emprunts-usuels.txt"
+COMMON_LOAN_MIN_FREQUENCY = 5
 
 
 def read_lexique(stream: TextIO) -> Iterator[tuple[str, float, Analysis]]:
@@ -78,6 +81,36 @@ def build_entries(rows: Iterable[tuple[str, float | None, Analysis]]) -> tuple[E
     return tuple(Entry(word, frequencies.get(word), tuple(analyses[word])) for word in sorted(analyses))
 
 
+def read_lemmas(path: Path) -> set[str]:
+    with path.open(encoding="utf-8") as source:
+        return {unicodedata.normalize("NFC", line.strip()).casefold()
+                for line in source if line.strip() and not line.lstrip().startswith("#")}
+
+
+def remove_loanwords(
+    entries: Iterable[Entry], loanwords: set[str], usual_loanwords: Iterable[str] = (),
+) -> tuple[Entry, ...]:
+    entries = tuple(entries)
+    candidates = loanwords.difference(usual_loanwords)
+    totals: dict[str, float] = defaultdict(float)
+    for entry in entries:
+        frequencies: dict[str, float] = {}
+        for analysis in entry.analyses:
+            lemma = analysis.lemma.casefold()
+            if lemma not in candidates or analysis.frequency is None or analysis.category in {"NOM:pro", "ABR", "SIG"}:
+                continue
+            frequencies[lemma] = max(frequencies.get(lemma, 0), analysis.frequency)
+        for lemma, frequency in frequencies.items():
+            totals[lemma] += frequency
+    excluded = {lemma for lemma in candidates if round(totals[lemma], 3) < COMMON_LOAN_MIN_FREQUENCY}
+    filtered = []
+    for entry in entries:
+        analyses = tuple(analysis for analysis in entry.analyses if analysis.lemma.casefold() not in excluded)
+        if analyses:
+            filtered.append(replace(entry, analyses=analyses) if analyses != entry.analyses else entry)
+    return tuple(filtered)
+
+
 def write_dictionary(output: Path, entries: tuple[Entry, ...], exclusions: set[str]) -> None:
     grouped = defaultdict(list)
     for entry in entries:
@@ -108,7 +141,7 @@ def write_dictionary(output: Path, entries: tuple[Entry, ...], exclusions: set[s
         temporary_path.unlink(missing_ok=True)
 
 
-def generate(archive: BinaryIO, output: Path, words_dir: Path) -> tuple[int, int]:
+def read_source_entries(archive: BinaryIO, words_dir: Path) -> tuple[Entry, ...]:
     if hashlib.file_digest(archive, "sha256").hexdigest() != SOURCE_SHA256:
         raise ValueError("L’empreinte SHA-256 de l’archive Lexique 4.15 ne correspond pas à la version attendue.")
     archive.seek(0)
@@ -119,8 +152,14 @@ def generate(archive: BinaryIO, output: Path, words_dir: Path) -> tuple[int, int
         io.TextIOWrapper(member, encoding="utf-8-sig", newline="") as lexical_data,
         (words_dir / "inclusions.tsv").open(encoding="utf-8") as inclusions,
     ):
-        entries = build_entries(chain(read_lexique(lexical_data), read_inclusions(inclusions)))
+        return build_entries(chain(read_lexique(lexical_data), read_inclusions(inclusions)))
 
+
+def generate(archive: BinaryIO, output: Path, words_dir: Path) -> tuple[int, int, int]:
+    original = read_source_entries(archive, words_dir)
+    loanwords = read_lemmas(words_dir / LOANWORDS_FILENAME)
+    usual = read_lemmas(words_dir / USUAL_LOANWORDS_FILENAME)
+    entries = remove_loanwords(original, loanwords, usual)
     exclusions = read_exclusions(words_dir / "exclusions.txt", expand_ligatures=False)
     daily_exclusions = read_exclusions(words_dir / DAILY_EXCLUSIONS_PATH.name)
     lexicon = Lexicon(entries, exclusions=exclusions, daily_exclusions=daily_exclusions)
@@ -132,7 +171,7 @@ def generate(archive: BinaryIO, output: Path, words_dir: Path) -> tuple[int, int
         raise ValueError("Une solution quotidienne manque dans le dictionnaire des propositions.")
 
     write_dictionary(output, entries, exclusions)
-    return len(entries), len(daily_solutions)
+    return len(entries), len(daily_solutions), len(original) - len(entries)
 
 
 def main() -> None:
@@ -153,7 +192,9 @@ def main() -> None:
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Génération du lexique impossible. {error}\n")
 
-    print(f"{args.output} · {counts[0]:,} graphies et {counts[1]:,} solutions quotidiennes.")
+    graphies, daily_solutions, removed = counts
+    print(f"{args.output} · {graphies:,} graphies et {daily_solutions:,} solutions quotidiennes "
+          f"· {removed:,} graphies retirées par le filtre étymologique.")
 
 
 if __name__ == "__main__":
