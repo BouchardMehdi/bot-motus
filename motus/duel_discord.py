@@ -235,11 +235,13 @@ class DuelDiscord:
                     nonce=f"d:{number}", allowed_mentions=discord.AllowedMentions.none(),
                 )
             except discord.HTTPException as error:
+                await self.service.announcement_failed(number, panel.channel_id, error.status)
                 if error.status >= 500 or error.status == 429:
                     logger.warning("Publication temporairement indisponible pour la fin du duel #%s.", number)
-                    continue
-                logger.warning("Impossible de publier la fin du duel #%s dans son salon.", number)
-            await self.service.mark_announced(number)
+                else:
+                    logger.warning("Impossible de publier la fin du duel #%s dans son salon.", number)
+            else:
+                await self.service.mark_announced(number)
 
     async def public_action(self, interaction: discord.Interaction, number: int, action: str) -> None:
         if action != "config":

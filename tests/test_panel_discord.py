@@ -121,6 +121,11 @@ async def test_publisher_requires_permission_and_replaces_the_panel_across_chann
             ("10", "11", "21", "2026-11-28"),
         ]
         assert not await connection.execute_fetchall("SELECT * FROM motus_panel_replacements")
+        journal = await connection.execute_fetchall("SELECT action, detail, actor_id FROM admin_journal ORDER BY id")
+        assert [tuple(row) for row in journal] == [
+            ("Panneau publié", "<#9>", "123"),
+            ("Panneau déplacé", "<#9> → <#11>", "123"),
+        ]
 
 
 @pytest.mark.asyncio

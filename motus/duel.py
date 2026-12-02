@@ -17,7 +17,7 @@ from .lexicon import Lexicon
 from .word_votes import retired_solution_keys
 from .weekend import weekend_keys
 from .training import PAGE_SIZE, Difficulty, TrainingOptions
-from . import maintenance
+from . import announcement_health, maintenance
 
 LOBBY_TIMEOUT = timedelta(minutes=15)
 MAX_PLAYERS = 20
@@ -262,9 +262,18 @@ class DuelService:
             )
         return [(int(row["guild_id"]), row["id"]) for row in rows]
 
-    async def mark_announced(self, number: int) -> None:
+    async def announcement_failed(self, number: int, channel: int, status: int) -> None:
+        await announcement_health.failed(self._database, "duel", channel, str(number), status)
+        if status < 500 and status != 429:
+            await self.mark_announced(number, delivered=False)
+
+    async def mark_announced(self, number: int, *, delivered: bool = True) -> None:
         async with self._database.transaction() as connection:
-            await connection.execute("UPDATE duels SET announcement_pending = 0 WHERE id = ?", (number,))
+            rows = await connection.execute_fetchall(
+                "UPDATE duels SET announcement_pending = 0 WHERE id = ? RETURNING channel_id", (number,),
+            )
+            if rows and delivered:
+                await announcement_health.recovered(connection, "duel", rows[0]["channel_id"], str(number))
 
     async def stats(self, user: int) -> DuelStats:
         async with self._database.connect() as connection:

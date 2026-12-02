@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from aiosqlite import Connection
 
+from . import admin_journal
 from .game import normalize_word
 
 if TYPE_CHECKING:
@@ -64,6 +65,52 @@ class WordBallot:
     @property
     def threshold(self) -> int:
         return max(MIN_RETIRE_VOTES, self.eligible // 2 + 1)
+
+
+@dataclass(frozen=True, slots=True)
+class RetiredWord:
+    word: str
+    retired_at: datetime
+    for_removal: int
+    against_removal: int
+
+
+_RETIRED_VOTES = """
+SELECT poll.word, poll.retired_at, count(vote.user_id) FILTER (WHERE vote.retire = 1) AS proponents,
+    count(vote.user_id) FILTER (WHERE vote.retire = 0) AS opponents
+FROM word_polls AS poll LEFT JOIN word_votes AS vote USING (solution_key)
+WHERE poll.retired_at IS NOT NULL
+"""
+
+
+async def retired_words(connection: Connection, *, offset: int, limit: int) -> list[RetiredWord]:
+    rows = await connection.execute_fetchall(
+        _RETIRED_VOTES + " GROUP BY poll.solution_key ORDER BY poll.retired_at DESC, poll.solution_key LIMIT ? OFFSET ?",
+        (limit, offset),
+    )
+    return [RetiredWord(row["word"], datetime.fromisoformat(row["retired_at"]), row["proponents"], row["opponents"])
+            for row in rows]
+
+
+async def restore_word(connection: Connection, word: str, reason: str, *, actor_id: int, guild_id: int) -> str:
+    key = normalize_word(word, ignore_accents=True)
+    reason = " ".join(reason.split())
+    if not reason or len(reason) > 250:
+        raise WordVoteError("Indique un motif de 1 à 250 caractères.")
+    rows = await connection.execute_fetchall(
+        _RETIRED_VOTES + " AND poll.solution_key = ? GROUP BY poll.solution_key", (key,),
+    )
+    if not rows:
+        raise WordVoteError("Ce mot ne figure pas parmi les solutions retirées par vote.")
+    vote = rows[0]
+    await connection.execute("DELETE FROM word_votes WHERE solution_key = ?", (key,))
+    await connection.execute("DELETE FROM word_polls WHERE solution_key = ?", (key,))
+    await admin_journal.record(
+        connection, "Mot réintégré",
+        f"{vote['word'].upper()} · Vote précédent {vote['proponents']} pour le retrait, {vote['opponents']} contre · Motif — {reason}",
+        actor_id=actor_id, guild_id=guild_id,
+    )
+    return vote["word"]
 
 
 async def retired_solution_keys(connection: Connection) -> set[str]:
@@ -134,6 +181,11 @@ class WordVotes:
             ballot = await self._ballot(connection, key, word, now, protected_key=current)
             if retire is not None and not ballot.retired and ballot.for_removal >= ballot.threshold:
                 await connection.execute("UPDATE word_polls SET retired_at = ? WHERE solution_key = ?", (now.isoformat(), key))
+                await admin_journal.record(
+                    connection, "Mot retiré par vote",
+                    f"{ballot.word.upper()} · {ballot.for_removal} pour le retrait, {ballot.against_removal} contre "
+                    f"sur {ballot.eligible} joueurs éligibles",
+                )
                 return WordBallot(key, ballot.word, ballot.eligible, ballot.for_removal, ballot.against_removal, True)
             return ballot
 

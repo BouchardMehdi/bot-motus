@@ -7,6 +7,7 @@ import pytest
 
 from motus import database as database_module, maintenance
 from motus.admin_discord import admin_commands, publish_maintenance_announcements
+from motus.backup import save_backup
 from motus.daily import DailyGameError, DailyService
 from motus.database import Database
 from motus.duel import DuelError, DuelService
@@ -295,3 +296,119 @@ async def test_migration_preserves_global_state_and_targeted_announcements(tmp_p
     await publish_maintenance_announcements(client, database)
     end = channel.send.await_args.args[0]
     assert "Maintenance terminée · Mot du jour, Entraînement, Défi du week-end" in end
+
+
+@pytest.mark.asyncio
+async def test_scheduled_maintenance_starts_and_ends_on_time_and_can_be_cancelled(tmp_path, monkeypatch):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    start = int(datetime(2026, 12, 6, 21, tzinfo=UTC).timestamp())
+    now = start - 60
+    monkeypatch.setattr(maintenance, "time", lambda: now)
+    admin = admin_commands(database, 10, 100, AsyncMock())
+    commands = admin.get_command("maintenance")
+    enable = commands.get_command("activer").callback
+    request = interaction()
+    await enable(request, mode="duel", debut="06/12/2026 22:00", duree_minutes=30)
+    expected_end = start + 30 * 60
+    assert f"<t:{start}:f> au <t:{expected_end}:f>" in request.edit_original_response.await_args.kwargs["content"]
+
+    request = interaction()
+    await enable(request, mode="duel", debut="06/12/2026 22:10", duree_minutes=10)
+    assert "déjà planifié" in request.edit_original_response.await_args.kwargs["content"]
+    await enable(interaction(), mode="weekend", debut="06/12/2026 22:10", duree_minutes=10)
+    await commands.get_command("annuler").callback(interaction(), numero=2)
+    request = interaction()
+    await commands.get_command("statut").callback(request)
+    status_text = request.edit_original_response.await_args.kwargs["content"]
+    assert "#1 · Duel" in status_text and "#2" not in status_text
+
+    restarted = Database(database.path)
+    await restarted.initialize()
+    async with restarted.connect() as connection:
+        assert not await maintenance.is_active(connection, maintenance.Mode.DUEL)
+        now = start
+        assert await maintenance.is_active(connection, maintenance.Mode.DUEL)
+        assert not await maintenance.is_active(connection, maintenance.Mode.DAILY)
+
+    client = Mock(spec=discord.Client)
+    channel = Mock(spec=discord.PartialMessageable)
+    client.get_partial_messageable.return_value = channel
+    await publish_maintenance_announcements(client, restarted)
+    assert f"Réouverture prévue <t:{expected_end}:R>" in channel.send.await_args.args[0]
+    now = expected_end
+    await publish_maintenance_announcements(client, restarted)
+    assert "Maintenance terminée · Duel" in channel.send.await_args.args[0]
+
+    request = interaction()
+    await admin.get_command("journal").callback(request)
+    fields = request.edit_original_response.await_args.kwargs["embed"].fields
+    assert [field.name for field in fields] == [
+        "Fin automatique de la maintenance", "Maintenance planifiée démarrée",
+        "Maintenance planifiée annulée", "Maintenance planifiée", "Maintenance planifiée",
+    ]
+    assert "Motus" in fields[0].value and "<@100>" in fields[2].value
+
+
+@pytest.mark.asyncio
+async def test_admin_can_inspect_and_restore_a_retired_word_with_audit(tmp_path):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    async with database.transaction() as connection:
+        await connection.execute("INSERT INTO word_polls VALUES ('PECHE', 'pêche', '2026-12-01T10:00:00+00:00')")
+        await connection.executemany("INSERT INTO word_votes VALUES ('PECHE', ?, ?)", (("1", 1), ("2", 1), ("3", 1), ("4", 0)))
+
+    admin = admin_commands(database, 10, 100, AsyncMock())
+    dictionary = admin.get_command("dictionnaire")
+    request = interaction()
+    await dictionary.get_command("retires").callback(request)
+    field, = request.edit_original_response.await_args.kwargs["embed"].fields
+    assert field.name == "PÊCHE" and "3 pour le retrait · 1 contre" in field.value
+
+    restore = dictionary.get_command("reintegrer").callback
+    denied = interaction(user_id=200)
+    await restore(denied, mot="pêche", motif="Sans autorisation")
+    denied.response.send_message.assert_awaited_once()
+    await restore(interaction(), mot="PECHE", motif="  Graphie confirmée  ")
+    async with database.connect() as connection:
+        assert not await connection.execute_fetchall("SELECT * FROM word_polls")
+        assert not await connection.execute_fetchall("SELECT * FROM word_votes")
+        row, = await connection.execute_fetchall("SELECT * FROM admin_journal")
+        assert row["actor_id"] == "100" and row["action"] == "Mot réintégré"
+        assert "3 pour le retrait, 1 contre · Motif — Graphie confirmée" in row["detail"]
+
+
+@pytest.mark.asyncio
+async def test_diagnostic_reads_backup_and_tracks_a_failed_publication_through_retry(tmp_path):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    async with database.transaction() as connection:
+        await connection.execute(
+            "INSERT INTO motus_panels (guild_id, channel_id, message_id, last_daily_date) VALUES ('10','11','12','2099-12-31')",
+        )
+    save_backup(database.path, tmp_path / "copie.sqlite3")
+
+    admin = admin_commands(database, 10, 100, AsyncMock())
+    await admin.get_command("maintenance").get_command("activer").callback(interaction(), mode="duel")
+    client = Mock(spec=discord.Client)
+    channel = Mock(spec=discord.PartialMessageable)
+    channel.send.side_effect = [discord.HTTPException(SimpleNamespace(status=503, reason="Indisponible"), ""), None]
+    client.get_partial_messageable.return_value = channel
+    await publish_maintenance_announcements(client, database)
+
+    request = interaction()
+    request.client = client
+    await admin.get_command("diagnostic").callback(request)
+    request.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    embed = request.edit_original_response.await_args.kwargs["embed"]
+    assert "SQLite accessible" in embed.description and "<t:" in embed.description
+    assert "Maintenance · **1**" in embed.fields[0].value
+    assert "Panneau accessible" in embed.fields[1].value
+    assert "Maintenance · <#11> · HTTP 503" in embed.fields[2].value
+    channel.fetch_message.assert_awaited_once_with(12)
+
+    await publish_maintenance_announcements(client, database)
+    await admin.get_command("diagnostic").callback(request)
+    embed = request.edit_original_response.await_args.kwargs["embed"]
+    assert "Maintenance" not in embed.fields[0].value
+    assert all("Incidents" not in field.name for field in embed.fields)

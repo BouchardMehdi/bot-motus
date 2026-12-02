@@ -8,6 +8,7 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
+from . import announcement_health
 from .daily import DailyGameError
 from .daily_discord import check_owner
 from .database import Database
@@ -165,6 +166,8 @@ async def announce_weekend(client: discord.Client, database: Database, service: 
             )
         except discord.HTTPException as error:
             logger.warning("Annonce du défi indisponible dans le salon %s (%s).", channel, error.status)
+            await announcement_health.failed(database, "weekend", channel, week, error.status)
             continue
         async with database.transaction() as connection:
             await connection.execute("INSERT OR IGNORE INTO weekend_announcements VALUES (?,?)", (week, panel["guild_id"]))
+            await announcement_health.recovered(connection, "weekend", channel, week)
