@@ -455,16 +455,17 @@ class DuelGridView(GameView):
         if self.guess.disabled:
             self.actions.remove_item(self.guess)
             self.actions.remove_item(self.abandon)
-        if target is not None and target != owner:
+        own_grid = target in (None, owner)
+        if not own_grid or grid.player.sharing_configured:
             self.actions.remove_item(self.sharing)
-        elif grid.status is DuelStatus.FINISHED and grid.player.count:
+        if own_grid and grid.status is DuelStatus.FINISHED and grid.player.count:
             self.actions.add_item(ReportWordButton("duel", grid.number))
         if not self.actions.children:
             self.remove_item(self.actions)
         if not grid.last_page:
             self.remove_item(self.navigation)
         self.add_card(grid_card(
-            grid, active=not self.guess.disabled, emojis=emojis, show_sharing=target in (None, owner),
+            grid, active=not self.guess.disabled, emojis=emojis, show_sharing=own_grid,
         ))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -495,7 +496,9 @@ class DuelGridView(GameView):
 
     @actions.button(label="Partage de ma grille")
     async def sharing(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.send_modal(DuelSharingModal(self))
+        await interaction.response.edit_message(view=DuelSharingView(
+            self.service, self.owner, self.grid.player.share_hidden_attempts, grid_view=self,
+        ))
 
     async def _page(self, interaction: discord.Interaction, page: int) -> None:
         await self.update(interaction, lambda: self.service.grid(
@@ -534,47 +537,89 @@ class DuelGuessModal(discord.ui.Modal):
         ))
 
 
-class DuelSharingModal(discord.ui.Modal):
-    def __init__(self, view: DuelGridView) -> None:
-        super().__init__(title="Partage de ma grille", timeout=900)
-        self.duel_view = view
-        hidden = view.grid.player.share_hidden_attempts
-        current = "private" if hidden is None else "partial" if hidden else "full"
-        self.mode = discord.ui.Select(options=[
-            discord.SelectOption(label=label, value=value, default=value == current)
-            for value, label in (("private", "Grille privée"), ("partial", "Premiers essais masqués"),
-                                 ("full", "Grille complète"))
-        ])
-        self.count = discord.ui.TextInput(required=False, max_length=16, default=str(hidden) if hidden else None)
-        self.add_item(discord.ui.Label(text="Visibilité à la fin du duel", component=self.mode))
-        self.add_item(discord.ui.Label(
-            text="Nombre de premiers essais à masquer", description="Pour le mode masqué. Par défaut, 2 essais.",
-            component=self.count,
-        ))
+class DuelSharingView(GameView):
+    choices = discord.ui.ActionRow()
+    navigation = discord.ui.ActionRow()
+
+    def __init__(
+        self, service: DuelService, owner: int, hidden: int | None, *, grid_view: DuelGridView | None = None,
+    ) -> None:
+        super().__init__(timeout=900)
+        self.service, self.owner, self.hidden, self.grid_view = service, owner, hidden, grid_view
+        if grid_view is None:
+            self.remove_item(self.navigation)
+        self.add_card(game_card("Partage de mes grilles de duel", f"Visibilité après les duels · **{_sharing_label(hidden)}**"))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        return await check_owner(interaction, self.duel_view.owner)
+        return await check_owner(interaction, self.owner)
 
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        mode = self.mode.values[0]
-        hidden = None
-        if mode == "full":
-            hidden = 0
-        elif mode == "partial":
-            raw = self.count.value.strip() or "2"
-            if not raw.isascii() or not raw.isdecimal() or int(raw) == 0:
-                await interaction.response.send_message("Saisis un nombre d’essais supérieur à zéro.", ephemeral=True)
-                return
-            hidden = int(raw)
+    @choices.select(placeholder="Choisir la visibilité", options=[
+        discord.SelectOption(label="Grille privée", value="private"),
+        discord.SelectOption(label="Grille complète", value="full"),
+        discord.SelectOption(label="Premiers essais masqués", value="partial"),
+    ])
+    async def visibility(self, interaction: discord.Interaction, menu: discord.ui.Select) -> None:
+        mode = menu.values[0]
+        if mode == "partial":
+            await interaction.response.send_modal(DuelSharingModal(self))
+        else:
+            await self.save(interaction, 0 if mode == "full" else None)
 
-        view = self.duel_view
+    @navigation.button(label="Retour à ma grille")
+    async def back(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        assert self.grid_view is not None
+        await self.grid_view._page(interaction, self.grid_view.grid.page)
+
+    async def save(self, interaction: discord.Interaction, hidden: int | None) -> None:
+        view = self.grid_view
+        if view is None:
+            await interaction.response.defer()
+            try:
+                await self.service.set_sharing_preference(self.owner, hidden)
+            except DuelError as error:
+                await interaction.followup.send(str(error), ephemeral=True)
+            except OperationalError:
+                logger.exception("Écriture SQLite impossible pour le partage de grilles.")
+                await interaction.followup.send(_DATABASE_ERROR, ephemeral=True)
+            else:
+                confirmation = GameView(timeout=900)
+                confirmation.add_card(game_card("Partage de mes grilles de duel", f"Préférence enregistrée · **{_sharing_label(hidden)}**"))
+                await interaction.edit_original_response(view=confirmation)
+                self.stop()
+            return
 
         async def save_and_refresh() -> DuelGrid:
             grid = view.grid
-            await view.service.set_grid_sharing(grid.guild_id, grid.number, interaction.user.id, hidden)
-            return await view.service.grid(grid.guild_id, grid.number, interaction.user.id, page=grid.page)
+            await self.service.set_sharing_preference(self.owner, hidden, first_only=True)
+            return await self.service.grid(grid.guild_id, grid.number, self.owner, page=grid.page, target=view.target)
 
         await view.update(interaction, save_and_refresh)
+
+
+class DuelSharingModal(discord.ui.Modal):
+    def __init__(self, settings: DuelSharingView) -> None:
+        super().__init__(title="Premiers essais masqués", timeout=900)
+        self.settings = settings
+        self.count = discord.ui.TextInput(max_length=16, default=str(settings.hidden or 2))
+        self.add_item(discord.ui.Label(text="Nombre d’essais à masquer", component=self.count))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_owner(interaction, self.settings.owner)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        raw = self.count.value.strip()
+        if not raw.isascii() or not raw.isdecimal() or int(raw) == 0:
+            await interaction.response.send_message("Saisis un nombre d’essais supérieur à zéro.", ephemeral=True)
+            return
+        await self.settings.save(interaction, int(raw))
+
+
+def _sharing_label(hidden: int | None) -> str:
+    if hidden is None:
+        return "Grille privée"
+    if hidden == 0:
+        return "Grille complète"
+    return "Premier essai masqué" if hidden == 1 else f"{hidden} premiers essais masqués"
 
 
 def grid_card(
@@ -590,9 +635,7 @@ def grid_card(
     elif grid.status is DuelStatus.FINISHED and played_on is None:
         text += "\nLe duel est terminé. Les résultats sont affichés dans le salon."
     if show_sharing:
-        hidden = grid.player.share_hidden_attempts
-        visibility = "Privée" if hidden is None else f"{hidden} premier(s) essai(s) masqué(s)" if hidden else "Complète"
-        text += f"\nPartage après le duel · **{visibility}**"
+        text += f"\nPartage après le duel · **{_sharing_label(grid.player.share_hidden_attempts)}**"
     elif any(attempt is None for attempt in grid.attempts):
         text += "\nLes cases sombres masquent les premiers essais à la demande du joueur."
     row_count = len(grid.attempts) if grid.page else min(PAGE_SIZE, rules.max_attempts or PAGE_SIZE)
@@ -739,6 +782,17 @@ def duel_commands(ui: DuelDiscord) -> app_commands.Group:
     @group.command(name="reprendre", description="Ouvre ta grille privée pour ce duel.")
     async def reprendre(interaction: discord.Interaction, numero: int) -> None:
         await _run_action(interaction, lambda: ui.show_grid(interaction, numero))
+
+    @group.command(name="partage", description="Règle la visibilité de tes grilles après les duels.")
+    async def partage(interaction: discord.Interaction) -> None:
+        owner = interaction.user.id
+        try:
+            hidden = await service.sharing_preference(owner)
+        except OperationalError:
+            logger.exception("Lecture SQLite impossible pour le partage de grilles.")
+            await interaction.response.send_message(_DATABASE_ERROR, ephemeral=True)
+        else:
+            await interaction.response.send_message(view=DuelSharingView(service, owner, hidden), ephemeral=True)
 
     @group.command(name="abandonner", description="Abandonne ta partie de duel.")
     async def abandonner(interaction: discord.Interaction, numero: int) -> None:

@@ -262,16 +262,29 @@ async def test_grid_owner_can_configure_sharing_and_a_reader_sees_masked_rows():
     ui = DuelDiscord(Mock(spec=discord.Client), service)
     owner = DuelPlayer(111, GameStatus.WON, 2, NOW, 1)
     grid = DuelGrid(1, 10, owner, DuelOptions().words, DuelStatus.FINISHED, NOW, (), 0)
-    service.grid.return_value = replace(grid, player=replace(owner, share_hidden_attempts=2))
+    service.grid.return_value = replace(grid, player=replace(owner, share_hidden_attempts=2, sharing_configured=True))
     view = DuelGridView(ui, grid, 111, None)
     interaction = interaction_for(111)
 
     await view.sharing.callback(interaction)
-    modal, = interaction.response.send_modal.await_args.args
-    modal.mode._values = ["partial"]
-    await modal.on_submit(interaction)
-    service.set_grid_sharing.assert_awaited_once_with(10, 1, 111, 2)
-    assert "2 premier(s)" in interaction.edit_original_response.await_args.kwargs["view"].children[0].children[0].content
+    sharing = interaction.response.edit_message.await_args.kwargs["view"]
+    sharing.visibility._values = ["partial"]
+    choose = interaction_for(111)
+    await sharing.visibility.callback(choose)
+    modal, = choose.response.send_modal.await_args.args
+    fields = modal.to_dict()["components"]
+    assert [field["label"] for field in fields] == ["Nombre d’essais à masquer"]
+    assert modal.count.default == "2"
+    service.set_sharing_preference.assert_not_awaited()
+
+    submit = interaction_for(111)
+    modal.count = SimpleNamespace(value="2")
+    await modal.on_submit(submit)
+    service.set_sharing_preference.assert_awaited_once_with(111, 2, first_only=True)
+    card = submit.edit_original_response.await_args.kwargs["view"].children[0]
+    assert "2 premiers essais masqués" in card.children[0].content
+    assert all(button.label != "Partage de ma grille" for row in card.children if isinstance(row, discord.ui.ActionRow)
+               for button in row.children)
 
     shared = replace(grid, attempts=(None, Attempt("POMME", (Tile.CORRECT,) * 5)))
     reader = DuelGridView(ui, shared, 222, 111)
@@ -281,3 +294,30 @@ async def test_grid_owner_can_configure_sharing_and_a_reader_sees_masked_rows():
     assert "⬛ ⬛ ⬛ ⬛ ⬛" in contents
     assert "premiers essais" in contents and "🟩 P" in contents
     assert not any(isinstance(item, discord.ui.ActionRow) for item in reader.children[0].children)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "hidden", "label"), [
+    ("private", None, "Grille privée"),
+    ("full", 0, "Grille complète"),
+])
+async def test_sharing_command_saves_simple_choices_without_a_modal(mode, hidden, label):
+    service = Mock(spec=DuelService)
+    service.sharing_preference.return_value = 4
+    ui = DuelDiscord(Mock(spec=discord.Client), service)
+    interaction = interaction_for(111)
+
+    await duel_commands(ui).get_command("partage").callback(interaction)
+    service.sharing_preference.assert_awaited_once_with(111)
+    reply = interaction.response.send_message.await_args.kwargs
+    assert reply["ephemeral"]
+    sharing = reply["view"]
+    sharing.visibility._values = [mode]
+
+    submit = interaction_for(111)
+    await sharing.visibility.callback(submit)
+    submit.response.send_modal.assert_not_awaited()
+    submit.response.defer.assert_awaited_once_with()
+    service.set_sharing_preference.assert_awaited_once_with(111, hidden)
+    card = submit.edit_original_response.await_args.kwargs["view"].children[0]
+    assert label in card.children[0].content

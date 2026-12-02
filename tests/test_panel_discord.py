@@ -10,7 +10,7 @@ from motus.database import Database
 from motus.duel_discord import DuelDiscord
 from motus.game import DAILY_RULES, GameRules, GameStatus
 from motus.history import HistoryService
-from motus.panel_discord import ConsultView, MotusPanelButton, PanelDiscord, game_panel, help_command
+from motus.panel_discord import ConsultView, MotusPanelButton, PanelDiscord, game_panel, help_command, rules_command
 from motus.profile import ProfileService
 from motus.results import DailyRanking, RankedPlayer, ResultsPage, ResultsService
 from motus.results_discord import show_daily_results
@@ -68,7 +68,7 @@ async def test_persistent_button_dispatches_private_daily_game_after_reconstruct
     interaction.client = SimpleNamespace(panel_ui=ui)
     view = game_panel()
     assert view.is_persistent()
-    assert [item.item.label for item in view.children] == ["Mot du jour", "Entraînement", "Duel", "Consulter"]
+    assert [item.item.label for item in view.children] == ["Mot du jour", "Défi du week-end", "Entraînement", "Duel", "Consulter"]
 
     match = MotusPanelButton.__discord_ui_compiled_template__.fullmatch("motus:panel:daily")
     button = await MotusPanelButton.from_custom_id(interaction, Mock(), match)
@@ -85,30 +85,85 @@ async def test_persistent_button_dispatches_private_daily_game_after_reconstruct
 
 
 @pytest.mark.asyncio
-async def test_publisher_requires_permission_and_reuses_existing_panel(tmp_path):
+async def test_publisher_requires_permission_and_replaces_the_panel_across_channels(tmp_path):
     database = Database(tmp_path / "motus.db")
     await database.initialize()
     ui = make_panel(database)
-    channel = ui.client.get_partial_messageable.return_value
-    channel.send = AsyncMock(return_value=SimpleNamespace(id=20))
-    channel.fetch_message = AsyncMock()
+    panel = SimpleNamespace(id=20, delete=AsyncMock())
+    old_channel = SimpleNamespace(send=AsyncMock(return_value=panel), get_partial_message=Mock(return_value=panel))
+    new_channel = SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(id=21)))
+    ui.client.get_partial_messageable.side_effect = {9: old_channel, 11: new_channel}.__getitem__
     regular = interaction_for()
     admin = interaction_for(admin=True)
 
     await help_command(ui).callback(regular)
     assert not isinstance(regular.response.send_message.await_args.kwargs.get("view"), discord.ui.View)
+    assert "`/duel partage`" in regular.response.send_message.await_args.args[0]
     await ui.publish(regular)
-    channel.send.assert_not_called()
+    old_channel.send.assert_not_called()
 
     await help_command(ui).callback(admin)
     assert admin.response.send_message.await_args.kwargs["view"].publish.label == "Publier le panneau"
     await ui.publish(admin)
+    async with database.transaction() as connection:
+        await connection.execute("UPDATE motus_panels SET last_daily_date = '2026-11-28'")
+    admin.channel_id = 11
     await ui.publish(admin)
-    channel.send.assert_awaited_once()
-    assert channel.send.await_args.kwargs["view"].is_persistent()
-    channel.fetch_message.assert_awaited_once_with(20)
+    old_channel.send.assert_awaited_once()
+    new_channel.send.assert_awaited_once()
+    assert new_channel.send.await_args.kwargs["view"].is_persistent()
+    old_channel.get_partial_message.assert_called_once_with(20)
+    panel.delete.assert_awaited_once()
     link = admin.edit_original_response.await_args.kwargs["view"].children[0]
-    assert link.url == "https://discord.com/channels/10/9/20"
+    assert link.url == "https://discord.com/channels/10/11/21"
+    async with database.connect() as connection:
+        assert [tuple(row) for row in await connection.execute_fetchall("SELECT * FROM motus_panels")] == [
+            ("10", "11", "21", "2026-11-28"),
+        ]
+        assert not await connection.execute_fetchall("SELECT * FROM motus_panel_replacements")
+
+
+@pytest.mark.asyncio
+async def test_panel_retries_old_message_removal_without_sending_a_duplicate(tmp_path):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    async with database.transaction() as connection:
+        await connection.execute("INSERT INTO motus_panels VALUES ('10', '9', '20', '2026-11-28')")
+
+    unavailable = discord.Forbidden(SimpleNamespace(status=403, reason="Accès refusé"), "")
+    missing = discord.NotFound(SimpleNamespace(status=404, reason="Message supprimé"), "")
+    old = SimpleNamespace(delete=AsyncMock(side_effect=[unavailable, missing]))
+    channel = SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(id=21)), get_partial_message=Mock(return_value=old))
+    ui = make_panel(database)
+    ui.client.get_partial_messageable.return_value = channel
+    admin = interaction_for(admin=True)
+
+    await ui.publish(admin)
+    assert "Pour terminer le remplacement" in admin.edit_original_response.await_args.kwargs["content"]
+    ui = make_panel(database)
+    ui.client.get_partial_messageable.return_value = channel
+    await ui.publish(admin)
+    assert "Panneau remplacé" in admin.edit_original_response.await_args.kwargs["content"]
+    channel.send.assert_awaited_once()
+    assert old.delete.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_panel_weekend_button_and_rules_cover_the_new_modes(monkeypatch):
+    ui = make_panel()
+    interaction = interaction_for()
+    interaction.client = SimpleNamespace(weekend=object())
+    open_weekend = AsyncMock()
+    monkeypatch.setattr("motus.panel_discord.open_weekend", open_weekend)
+    await ui.handle(interaction, "weekend")
+    open_weekend.assert_awaited_once_with(interaction, interaction.client.weekend)
+
+    await rules_command.callback(interaction)
+    args, kwargs = interaction.response.send_message.await_args
+    assert kwargs["ephemeral"] is True
+    assert len(args[0]) <= 2000
+    for text in ("samedi à 14 h", "4 à 9 essais", "`/duel partage`", "Classement hebdomadaire"):
+        assert text in args[0]
 
 
 @pytest.mark.asyncio
