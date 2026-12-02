@@ -164,8 +164,8 @@ class WeekendService:
             keys = (puzzle["week"], str(user))
             game = await self._game_row(connection, keys)
             if game is None:
-                if await maintenance.is_active(connection):
-                    raise WeekendError(maintenance.MESSAGE)
+                if await maintenance.is_active(connection, maintenance.Mode.WEEKEND):
+                    raise WeekendError(maintenance.message(maintenance.Mode.WEEKEND))
                 game, = await connection.execute_fetchall(
                     """INSERT INTO weekend_games(week,user_id,status) VALUES (?,?,'in_progress') RETURNING *""", keys,
                 )

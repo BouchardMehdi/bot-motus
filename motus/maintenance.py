@@ -1,65 +1,101 @@
-"""État de maintenance partagé par les modes de jeu."""
+"""Suspension des nouvelles parties par mode de jeu."""
 
+import json
+from collections.abc import Iterable
+from enum import StrEnum
 from time import time
 
 from aiosqlite import Connection
 
-MESSAGE = "Motus est en maintenance. Les nouvelles parties sont temporairement suspendues."
+
+class Mode(StrEnum):
+    DAILY = "quotidien"
+    TRAINING = "entrainement"
+    DUEL = "duel"
+    WEEKEND = "weekend"
 
 
-async def status(connection: Connection) -> tuple[bool, int | None]:
-    row, = await connection.execute_fetchall("SELECT active, ends_at FROM maintenance WHERE id = 1")
-    ends_at = row["ends_at"]
-    if not row["active"] or (ends_at is not None and ends_at <= time()):
-        return False, None
-    return True, ends_at
+LABELS = {
+    Mode.DAILY: "Mot du jour", Mode.TRAINING: "Entraînement", Mode.DUEL: "Duel", Mode.WEEKEND: "Défi du week-end",
+}
 
 
-async def is_active(connection: Connection) -> bool:
-    active, _ = await status(connection)
-    return active
+def describe_modes(modes: Iterable[Mode]) -> str:
+    scope = set(modes)
+    if scope == set(Mode):
+        return "Tous les modes"
+    return ", ".join(label for mode, label in LABELS.items() if mode in scope)
+
+
+def message(mode: Mode) -> str:
+    return f"Mode {LABELS[mode]} en maintenance. Les nouvelles parties sont temporairement suspendues."
+
+
+async def status(connection: Connection) -> dict[Mode, int | None]:
+    rows = await connection.execute_fetchall(
+        "SELECT mode, ends_at FROM maintenance_modes WHERE ends_at IS NULL OR ends_at > ?", (time(),),
+    )
+    return {Mode(row["mode"]): row["ends_at"] for row in rows}
+
+
+async def is_active(connection: Connection, mode: Mode) -> bool:
+    rows = await connection.execute_fetchall(
+        "SELECT 1 FROM maintenance_modes WHERE mode = ? AND (ends_at IS NULL OR ends_at > ?)", (mode, time()),
+    )
+    return bool(rows)
 
 
 async def set_active(
-    connection: Connection, active: bool, duration_minutes: int | None, *, guild_id: int, channel_id: int,
-) -> int | None:
-    await expire_if_due(connection)
-    previous, = await connection.execute_fetchall(
-        "SELECT active, ends_at, fallback_channel_id FROM maintenance WHERE id = 1",
-    )
-    ends_at = int(time()) + duration_minutes * 60 if active and duration_minutes is not None else None
-    if previous["active"] == active and previous["ends_at"] == ends_at:
-        return ends_at
-
+    connection: Connection, modes: tuple[Mode, ...], active: bool, duration_minutes: int | None,
+    *, guild_id: int, channel_id: int,
+) -> None:
+    now = time()
+    await expire_if_due(connection, now=now)
+    rows = await connection.execute_fetchall("SELECT * FROM maintenance_modes")
+    previous = {Mode(row["mode"]): row for row in rows}
+    ends_at = int(now) + duration_minutes * 60 if active and duration_minutes is not None else None
     panel = await connection.execute_fetchall("SELECT 1 FROM motus_panels WHERE guild_id = ?", (str(guild_id),))
-    fallback = None if panel else previous["fallback_channel_id"] or str(channel_id)
-    await connection.execute(
-        "UPDATE maintenance SET active = ?, ends_at = ?, fallback_channel_id = ? WHERE id = 1",
-        (active, ends_at, fallback if active else None),
-    )
-    await _queue_announcement(connection, active, ends_at, fallback)
-    return ends_at
+    changed = {}
+    for mode in modes:
+        old = previous.get(mode)
+        if active:
+            if old is not None and old["ends_at"] == ends_at:
+                continue
+            fallback = (old["fallback_channel_id"] if old is not None else None) or (None if panel else str(channel_id))
+            await connection.execute(
+                """INSERT INTO maintenance_modes (mode, ends_at, fallback_channel_id) VALUES (?, ?, ?)
+                ON CONFLICT (mode) DO UPDATE SET ends_at = excluded.ends_at, fallback_channel_id = excluded.fallback_channel_id""",
+                (mode, ends_at, fallback),
+            )
+        else:
+            if old is None:
+                continue
+            fallback = old["fallback_channel_id"]
+            await connection.execute("DELETE FROM maintenance_modes WHERE mode = ?", (mode,))
+        changed[mode] = fallback
+    await _queue_announcement(connection, changed, active, ends_at)
 
 
-async def expire_if_due(connection: Connection) -> None:
+async def expire_if_due(connection: Connection, *, now: float | None = None) -> None:
     rows = await connection.execute_fetchall(
-        """UPDATE maintenance SET active = 0, ends_at = NULL
-        WHERE id = 1 AND active = 1 AND ends_at <= ?
-        RETURNING fallback_channel_id""",
-        (time(),),
+        "DELETE FROM maintenance_modes WHERE ends_at <= ? RETURNING mode, fallback_channel_id",
+        (time() if now is None else now,),
     )
-    if rows:
-        await connection.execute("UPDATE maintenance SET fallback_channel_id = NULL WHERE id = 1")
-        await _queue_announcement(connection, False, None, rows[0]["fallback_channel_id"])
+    await _queue_announcement(connection, {Mode(row["mode"]): row["fallback_channel_id"] for row in rows}, False, None)
 
 
 async def _queue_announcement(
-    connection: Connection, active: bool, ends_at: int | None, fallback: str | None,
+    connection: Connection, changed: dict[Mode, str | None], active: bool, ends_at: int | None,
 ) -> None:
-    await connection.execute(
-        """INSERT INTO maintenance_announcements (channel_id, active, ends_at)
-        SELECT channel_id, :active, :ends_at FROM motus_panels
-        UNION
-        SELECT :fallback, :active, :ends_at WHERE :fallback IS NOT NULL""",
-        {"active": active, "ends_at": ends_at, "fallback": fallback},
+    if not changed:
+        return
+    panels = await connection.execute_fetchall("SELECT DISTINCT channel_id FROM motus_panels ORDER BY channel_id")
+    channels = {row["channel_id"]: set(changed) for row in panels}
+    for mode, fallback in changed.items():
+        if fallback is not None:
+            channels.setdefault(fallback, set()).add(mode)
+    await connection.executemany(
+        "INSERT INTO maintenance_announcements (channel_id, active, ends_at, modes) VALUES (?, ?, ?, ?)",
+        [(channel, active, ends_at, json.dumps([mode for mode in Mode if mode in modes]))
+         for channel, modes in channels.items()],
     )

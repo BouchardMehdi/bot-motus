@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
-from motus import maintenance
+from motus import database as database_module, maintenance
 from motus.admin_discord import admin_commands, publish_maintenance_announcements
 from motus.daily import DailyGameError, DailyService
 from motus.database import Database
@@ -13,6 +13,7 @@ from motus.duel import DuelError, DuelService
 from motus.game import GameStatus
 from motus.lexicon import Analysis, Entry, Lexicon
 from motus.training import TrainingError, TrainingService
+from motus.weekend import WeekendError, WeekendService
 
 
 def interaction(guild_id=10, user_id=100, channel_id=11):
@@ -172,8 +173,12 @@ async def test_timed_maintenance_reopens_games_at_the_saved_deadline(tmp_path, m
     monkeypatch.setattr(maintenance, "time", lambda: now)
     commands = admin_commands(database, 10, 100, AsyncMock()).get_command("maintenance")
     enable = commands.get_command("activer")
-    parameter, = enable.parameters
+    parameter = next(parameter for parameter in enable.parameters if parameter.name == "duree_minutes")
     assert parameter.name == "duree_minutes" and not parameter.required and parameter.min_value == 1
+    for name in ("activer", "desactiver", "statut"):
+        mode = next(parameter for parameter in commands.get_command(name).parameters if parameter.name == "mode")
+        assert not mode.required and mode.default == "tout"
+        assert {choice.value for choice in mode.choices} == {"tout", "quotidien", "entrainement", "duel", "weekend"}
     request = interaction()
     await enable.callback(request, duree_minutes=30)
     deadline = now + 30 * 60
@@ -201,3 +206,92 @@ async def test_timed_maintenance_reopens_games_at_the_saved_deadline(tmp_path, m
     now += 5 * 60
     with pytest.raises(DailyGameError, match="maintenance"):
         await daily.open(2)
+
+
+@pytest.mark.asyncio
+async def test_maintenance_modes_have_independent_deadlines_and_allow_resuming_weekend_games(tmp_path, monkeypatch):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    now = 1_800_000_000
+    monkeypatch.setattr(maintenance, "time", lambda: now)
+    monkeypatch.setattr("motus.weekend.choice", lambda choices: choices[0])
+    clock = lambda: datetime(2026, 12, 5, 15, tzinfo=UTC)
+    lexicon = Lexicon([
+        Entry(word, 12, (Analysis(word, "NOM"),)) for word in ("pomme", "table", "mur")
+    ], daily_exclusions=("table",))
+    daily = DailyService(database, lexicon, clock=clock)
+    training = TrainingService(daily, lexicon, clock=clock)
+    duels = DuelService(daily, lexicon, clock=clock)
+    weekend = WeekendService(daily, lexicon, clock=clock)
+    initial = await weekend.open(1)
+    commands = admin_commands(database, 10, 100, AsyncMock()).get_command("maintenance")
+    enable = commands.get_command("activer").callback
+    disable = commands.get_command("desactiver").callback
+
+    await enable(interaction(channel_id=11), mode="weekend", duree_minutes=1)
+    await enable(interaction(channel_id=12), mode="duel", duree_minutes=5)
+    assert await weekend.open(1) == initial
+    with pytest.raises(WeekendError, match="Défi du week-end en maintenance"):
+        await weekend.open(2)
+    with pytest.raises(DuelError, match="Duel en maintenance"):
+        await duels.create(10, 11, 1)
+    assert (await daily.open(2)).status is GameStatus.IN_PROGRESS
+    assert (await training.open(2)).status is GameStatus.IN_PROGRESS
+
+    request = interaction()
+    await commands.get_command("statut").callback(request, mode="duel")
+    assert f"<t:{now + 300}:R>" in request.edit_original_response.await_args.kwargs["content"]
+    assert "Défi du week-end" not in request.edit_original_response.await_args.kwargs["content"]
+
+    now += 60
+    assert (await weekend.open(2)).status is GameStatus.IN_PROGRESS
+    with pytest.raises(DuelError, match="maintenance"):
+        await duels.create(10, 11, 1)
+
+    await enable(interaction(), mode="tout")
+    await disable(interaction(), mode="duel")
+    await duels.create(10, 11, 1)
+    with pytest.raises(TrainingError, match="maintenance"):
+        await training.open(3)
+
+
+@pytest.mark.asyncio
+async def test_migration_preserves_global_state_and_targeted_announcements(tmp_path, monkeypatch):
+    database = Database(tmp_path / "motus.db")
+    old_migrations = tmp_path / "migrations"
+    old_migrations.mkdir()
+    for path in database_module.MIGRATIONS_PATH.glob("[0-9][0-9][0-9]_*.sql"):
+        if int(path.name[:3]) < 24:
+            (old_migrations / path.name).write_bytes(path.read_bytes())
+
+    now = 1_800_000_000
+    monkeypatch.setattr(maintenance, "time", lambda: now)
+    with monkeypatch.context() as old:
+        old.setattr(database_module, "MIGRATIONS_PATH", old_migrations)
+        await database.initialize()
+        async with database.transaction() as connection:
+            await connection.execute(
+                "UPDATE maintenance SET active=1, ends_at=?, fallback_channel_id='11'", (now + 60,),
+            )
+            await connection.execute(
+                "INSERT INTO maintenance_announcements (channel_id,active,ends_at) VALUES ('11',1,?)", (now + 60,),
+            )
+    await database.initialize()
+    async with database.connect() as connection:
+        assert await maintenance.status(connection) == dict.fromkeys(maintenance.Mode, now + 60)
+
+    commands = admin_commands(database, 10, 100, AsyncMock()).get_command("maintenance")
+    await commands.get_command("desactiver").callback(interaction(channel_id=99), mode="duel")
+    client = Mock(spec=discord.Client)
+    channel = Mock(spec=discord.PartialMessageable)
+    client.get_partial_messageable.return_value = channel
+    await publish_maintenance_announcements(client, database)
+    assert [call.args[0] for call in client.get_partial_messageable.call_args_list] == [11, 11]
+    legacy, partial = channel.send.await_args_list
+    assert "Motus est en maintenance" in legacy.args[0]
+    assert "Maintenance terminée · Duel**" in partial.args[0]
+
+    now += 60
+    await publish_maintenance_announcements(client, database)
+    end = channel.send.await_args.args[0]
+    assert "Maintenance terminée · Mot du jour, Entraînement, Défi du week-end" in end

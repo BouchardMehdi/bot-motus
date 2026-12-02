@@ -141,8 +141,8 @@ class DuelService:
 
     async def create(self, guild: int, channel: int, owner: int) -> DuelPanel:
         async with self._database.transaction() as connection:
-            if await maintenance.is_active(connection):
-                raise DuelError(maintenance.MESSAGE)
+            if await maintenance.is_active(connection, maintenance.Mode.DUEL):
+                raise DuelError(maintenance.message(maintenance.Mode.DUEL))
             now = self._now()
             await self._expire_due(connection, now)
             return await self._create_lobby(connection, guild, channel, owner, DuelOptions(), now)
@@ -164,8 +164,8 @@ class DuelService:
                 await self._join_lobby(connection, row, user, now)
                 updated, = await connection.execute_fetchall("SELECT * FROM duels WHERE id = ?", (row["id"],))
                 return await self._panel(connection, updated, now)
-            if await maintenance.is_active(connection):
-                raise DuelError(maintenance.MESSAGE)
+            if await maintenance.is_active(connection, maintenance.Mode.DUEL):
+                raise DuelError(maintenance.message(maintenance.Mode.DUEL))
             options = _options(original)
             if not await self._solutions(connection, options, now, previous=original["solution_key"]):
                 raise DuelError("Aucun autre mot n’est disponible pour une revanche avec ces réglages.")
@@ -345,8 +345,8 @@ class DuelService:
             row = await self._duel(connection, guild, number, now)
             _require_waiting(row)
             _require_owner(row, user)
-            if await maintenance.is_active(connection):
-                raise DuelError(maintenance.MESSAGE)
+            if await maintenance.is_active(connection, maintenance.Mode.DUEL):
+                raise DuelError(maintenance.message(maintenance.Mode.DUEL))
             if len(await self._players(connection, number)) < 2:
                 raise DuelError("Il faut au moins deux joueurs pour lancer le duel.")
             options = _options(row)

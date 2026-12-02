@@ -1,5 +1,6 @@
 """Commandes Discord réservées au serveur et au compte d’administration."""
 
+import json
 import logging
 from collections.abc import Awaitable, Callable
 
@@ -12,6 +13,23 @@ from .database import Database
 from .feedback_discord import show_feedback
 
 logger = logging.getLogger(__name__)
+_MODE_CHOICES = [app_commands.Choice(name="Tous les modes", value="tout")] + [
+    app_commands.Choice(name=label, value=mode.value) for mode, label in maintenance.LABELS.items()
+]
+
+
+def _maintenance_status(modes: tuple[maintenance.Mode, ...], statuses: dict[maintenance.Mode, int | None]) -> str:
+    active = any(mode in statuses for mode in modes)
+    lines = ["**Maintenance active.** Les parties en cours peuvent continuer." if active else "**Maintenance inactive.**"]
+    for mode in modes:
+        if mode not in statuses:
+            detail = "Ouvert"
+        elif (ends_at := statuses[mode]) is None:
+            detail = "En maintenance jusqu’à désactivation manuelle"
+        else:
+            detail = f"En maintenance jusqu’au <t:{ends_at}:f> (<t:{ends_at}:R>)"
+        lines.append(f"- **{maintenance.LABELS[mode]}** · {detail}")
+    return "\n".join(lines)
 
 
 def admin_commands(
@@ -28,41 +46,49 @@ def admin_commands(
         return False
 
     async def change_maintenance(
-        interaction: discord.Interaction, active: bool | None = None, *, duration_minutes: int | None = None,
+        interaction: discord.Interaction, mode: str, active: bool | None = None, *, duration_minutes: int | None = None,
     ) -> None:
         if not await authorized(interaction):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
+        modes = tuple(maintenance.Mode) if mode == "tout" else (maintenance.Mode(mode),)
         try:
             if active is None:
                 async with database.connect() as connection:
-                    active, ends_at = await maintenance.status(connection)
+                    statuses = await maintenance.status(connection)
             else:
                 async with database.transaction() as connection:
-                    ends_at = await maintenance.set_active(
-                        connection, active, duration_minutes, guild_id=guild_id, channel_id=interaction.channel_id,
+                    await maintenance.set_active(
+                        connection, modes, active, duration_minutes, guild_id=guild_id, channel_id=interaction.channel_id,
                     )
+                    statuses = await maintenance.status(connection)
         except OperationalError:
             logger.exception("Impossible de consulter ou de modifier la maintenance.")
             await interaction.edit_original_response(content="La maintenance est momentanément indisponible.")
             return
-        message = "Maintenance active. Les parties déjà en cours peuvent continuer." if active else "Maintenance inactive. Les nouvelles parties sont ouvertes."
-        if ends_at is not None:
-            message += f" Réouverture automatique le <t:{ends_at}:f> (<t:{ends_at}:R>)."
-        await interaction.edit_original_response(content=message)
+        await interaction.edit_original_response(content=_maintenance_status(modes, statuses))
 
-    @settings.command(name="activer", description="Suspend les nouvelles parties sur tous les serveurs.")
-    @app_commands.describe(duree_minutes="Durée avant la réouverture automatique, de 1 minute à 1 an.")
-    async def enable(interaction: discord.Interaction, duree_minutes: app_commands.Range[int, 1, 525600] | None = None) -> None:
-        await change_maintenance(interaction, True, duration_minutes=duree_minutes)
+    @settings.command(name="activer", description="Suspend les nouvelles parties du mode choisi sur tous les serveurs.")
+    @app_commands.choices(mode=_MODE_CHOICES)
+    @app_commands.describe(mode="Mode à suspendre. Par défaut, tous les modes.",
+                           duree_minutes="Durée avant la réouverture automatique, de 1 minute à 1 an.")
+    async def enable(
+        interaction: discord.Interaction, duree_minutes: app_commands.Range[int, 1, 525600] | None = None,
+        mode: str = "tout",
+    ) -> None:
+        await change_maintenance(interaction, mode, True, duration_minutes=duree_minutes)
 
     @settings.command(name="desactiver", description="Autorise de nouveau les nouvelles parties.")
-    async def disable(interaction: discord.Interaction) -> None:
-        await change_maintenance(interaction, False)
+    @app_commands.choices(mode=_MODE_CHOICES)
+    @app_commands.describe(mode="Mode à rouvrir. Par défaut, tous les modes.")
+    async def disable(interaction: discord.Interaction, mode: str = "tout") -> None:
+        await change_maintenance(interaction, mode, False)
 
     @settings.command(name="statut", description="Affiche l’état actuel de la maintenance.")
-    async def status(interaction: discord.Interaction) -> None:
-        await change_maintenance(interaction)
+    @app_commands.choices(mode=_MODE_CHOICES)
+    @app_commands.describe(mode="Mode à consulter. Par défaut, tous les modes.")
+    async def status(interaction: discord.Interaction, mode: str = "tout") -> None:
+        await change_maintenance(interaction, mode)
 
     @admin.command(name="arret", description="Arrête Motus sur tous les serveurs.")
     @app_commands.describe(confirmer="Choisis Oui pour arrêter l’instance. Le redémarrage se fait depuis l’hébergement.")
@@ -101,12 +127,17 @@ async def publish_maintenance_announcements(client: discord.Client, database: Da
         channel_id = int(post["channel_id"])
         if channel_id in failed_channels:
             continue
+        modes = tuple(maintenance.Mode(mode) for mode in json.loads(post["modes"]))
+        scope = maintenance.describe_modes(modes)
+        all_modes = len(modes) == len(maintenance.Mode)
         if post["active"]:
-            content = f"🛠️ **{maintenance.MESSAGE}** Les parties en cours peuvent continuer."
+            heading = "Motus est en maintenance." if all_modes else f"Maintenance en cours · {scope}"
+            content = f"🛠️ **{heading}** Les nouvelles parties sont suspendues. Les parties en cours peuvent continuer."
             if post["ends_at"] is not None:
                 content += f" Réouverture prévue <t:{post['ends_at']}:R>."
         else:
-            content = "✅ **Motus est de nouveau disponible !** Tu peux lancer une nouvelle partie."
+            heading = "Motus est de nouveau disponible !" if all_modes else f"Maintenance terminée · {scope}"
+            content = f"✅ **{heading}** Tu peux de nouveau lancer une partie."
 
         channel = client.get_partial_messageable(channel_id)
         try:

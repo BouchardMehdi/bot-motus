@@ -77,10 +77,10 @@ Si la restauration signale des fichiers de journalisation, vérifier que Motus e
 
 Dans `.env`, renseigner `DISCORD_ADMIN_GUILD_ID` avec l’identifiant du serveur d’administration et `DISCORD_ADMIN_USER_ID` avec l’identifiant du compte autorisé. Redémarrer le bot pour synchroniser `/admin` sur ce serveur. Lorsque les deux champs sont vides, les commandes d’administration sont désactivées.
 
-- **`/admin maintenance activer`** suspend les nouvelles parties sur tous les serveurs. Les joueurs peuvent reprendre une partie déjà ouverte, terminer un duel en cours et consulter les classements. L’état est conservé dans SQLite.
-- **`/admin maintenance activer duree_minutes:30`** rouvre automatiquement les nouvelles parties après 30 minutes, même si le bot a redémarré. Sans durée, la maintenance reste active jusqu’à sa désactivation manuelle. Relancer la commande remplace le délai précédent.
-- **`/admin maintenance statut`** affiche l’état de la maintenance. **`/admin maintenance desactiver`** rouvre les nouvelles parties.
-- Motus annonce publiquement le début et la fin de la maintenance dans les salons des panneaux. Si le serveur d’administration n’a pas de panneau, il reçoit ces annonces dans le salon où la maintenance a été activée.
+- **`/admin maintenance activer`** suspend les nouvelles parties sur tous les serveurs. L’option **mode** permet de choisir **Mot du jour**, **Entraînement**, **Duel**, **Défi du week-end** ou **Tous les modes**. Sans cette option, la commande s’applique à tous les modes. Les joueurs peuvent reprendre les parties ouvertes, terminer les duels en cours et consulter les classements.
+- **`/admin maintenance activer mode:duel duree_minutes:30`** suspend les nouveaux duels pendant 30 minutes. Chaque mode a sa propre échéance, conservée dans SQLite. Sans durée, le mode reste en maintenance jusqu’à sa désactivation manuelle. Relancer la commande remplace le délai des modes sélectionnés.
+- **`/admin maintenance statut`** affiche l’état de chaque mode. **`/admin maintenance desactiver`** rouvre tous les modes. Utiliser **mode** pour consulter ou rouvrir seulement le mode choisi, même après une activation générale.
+- Motus annonce publiquement le début et la fin de la maintenance en indiquant les modes concernés. Les annonces paraissent dans les salons des panneaux. Si le serveur d’administration n’a pas de panneau, le salon où la maintenance a été activée reçoit aussi les annonces de ce mode.
 - **`/admin arret confirmer:Oui`** déconnecte et arrête l’instance entière. Pour la relancer, utiliser `python -m motus` en local ou `docker compose up -d` sur l’hébergement. Docker relance le bot après une erreur. Après un arrêt volontaire ou un redémarrage du service Docker, relancer le conteneur avec Compose.
 
 ## Installer le panneau de jeu
