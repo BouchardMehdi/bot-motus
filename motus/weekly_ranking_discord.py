@@ -8,6 +8,7 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
+from . import announcement_health
 from .daily import PARIS
 from .daily_discord import check_owner
 from .database import Database
@@ -172,12 +173,14 @@ class WeeklyRankingPosts:
                 )
             except discord.HTTPException as error:
                 logger.warning("Classement hebdomadaire du %s indisponible dans le salon %s (%s).", start, channel_id, error.status)
+                await announcement_health.failed(self.database, "weekly_ranking", channel_id, post["week_start"], error.status)
                 continue
             async with self.database.transaction() as connection:
                 await connection.execute(
                     "UPDATE weekly_ranking_posts SET message_id = ? WHERE week_start = ? AND guild_id = ?",
                     (str(message.id), post["week_start"], post["guild_id"]),
                 )
+                await announcement_health.recovered(connection, "weekly_ranking", channel_id, post["week_start"])
 
     async def _schedule(self, start: date, end: date) -> None:
         async with self.database.transaction() as connection:

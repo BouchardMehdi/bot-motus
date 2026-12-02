@@ -17,7 +17,7 @@ from .lexicon import Lexicon
 from .word_votes import retired_solution_keys
 from .weekend import weekend_keys
 from .training import PAGE_SIZE, Difficulty, TrainingOptions
-from . import maintenance
+from . import announcement_health, maintenance
 
 LOBBY_TIMEOUT = timedelta(minutes=15)
 MAX_PLAYERS = 20
@@ -141,8 +141,8 @@ class DuelService:
 
     async def create(self, guild: int, channel: int, owner: int) -> DuelPanel:
         async with self._database.transaction() as connection:
-            if await maintenance.is_active(connection):
-                raise DuelError(maintenance.MESSAGE)
+            if await maintenance.is_active(connection, maintenance.Mode.DUEL):
+                raise DuelError(maintenance.message(maintenance.Mode.DUEL))
             now = self._now()
             await self._expire_due(connection, now)
             return await self._create_lobby(connection, guild, channel, owner, DuelOptions(), now)
@@ -164,8 +164,8 @@ class DuelService:
                 await self._join_lobby(connection, row, user, now)
                 updated, = await connection.execute_fetchall("SELECT * FROM duels WHERE id = ?", (row["id"],))
                 return await self._panel(connection, updated, now)
-            if await maintenance.is_active(connection):
-                raise DuelError(maintenance.MESSAGE)
+            if await maintenance.is_active(connection, maintenance.Mode.DUEL):
+                raise DuelError(maintenance.message(maintenance.Mode.DUEL))
             options = _options(original)
             if not await self._solutions(connection, options, now, previous=original["solution_key"]):
                 raise DuelError("Aucun autre mot n’est disponible pour une revanche avec ces réglages.")
@@ -262,9 +262,18 @@ class DuelService:
             )
         return [(int(row["guild_id"]), row["id"]) for row in rows]
 
-    async def mark_announced(self, number: int) -> None:
+    async def announcement_failed(self, number: int, channel: int, status: int) -> None:
+        await announcement_health.failed(self._database, "duel", channel, str(number), status)
+        if status < 500 and status != 429:
+            await self.mark_announced(number, delivered=False)
+
+    async def mark_announced(self, number: int, *, delivered: bool = True) -> None:
         async with self._database.transaction() as connection:
-            await connection.execute("UPDATE duels SET announcement_pending = 0 WHERE id = ?", (number,))
+            rows = await connection.execute_fetchall(
+                "UPDATE duels SET announcement_pending = 0 WHERE id = ? RETURNING channel_id", (number,),
+            )
+            if rows and delivered:
+                await announcement_health.recovered(connection, "duel", rows[0]["channel_id"], str(number))
 
     async def stats(self, user: int) -> DuelStats:
         async with self._database.connect() as connection:
@@ -345,8 +354,8 @@ class DuelService:
             row = await self._duel(connection, guild, number, now)
             _require_waiting(row)
             _require_owner(row, user)
-            if await maintenance.is_active(connection):
-                raise DuelError(maintenance.MESSAGE)
+            if await maintenance.is_active(connection, maintenance.Mode.DUEL):
+                raise DuelError(maintenance.message(maintenance.Mode.DUEL))
             if len(await self._players(connection, number)) < 2:
                 raise DuelError("Il faut au moins deux joueurs pour lancer le duel.")
             options = _options(row)

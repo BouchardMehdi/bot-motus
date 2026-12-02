@@ -197,8 +197,8 @@ class TrainingService:
         self, connection: Connection, user_id: int, options: TrainingOptions, now: datetime,
         *, previous_key: str | None = None,
     ) -> TrainingBoard:
-        if await maintenance.is_active(connection):
-            raise TrainingError(maintenance.MESSAGE)
+        if await maintenance.is_active(connection, maintenance.Mode.TRAINING):
+            raise TrainingError(maintenance.message(maintenance.Mode.TRAINING))
         daily_key = await self._daily.current_solution_key(connection, now=now)
         excluded = await retired_solution_keys(connection)
         excluded.add(daily_key)

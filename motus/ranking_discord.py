@@ -11,6 +11,7 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
+from . import announcement_health
 from .daily import PARIS
 from .database import Database
 from .grid_tiles import STATES, GridTiles, tiles_for
@@ -125,12 +126,14 @@ class DailyRankingPosts:
 
         for post, ranking in batch:
             final = bool(post["final"])
+            kind = "daily_final" if final else "daily_ranking"
             key = post["day"], post["guild_id"], final
             revision = post["revision"]
             try:
                 message_id = await self._publish(post, ranking, revision)
             except discord.HTTPException as error:
                 logger.warning("Classement du %s indisponible dans le salon %s (%s).", ranking.day, post["channel_id"], error.status)
+                await announcement_health.failed(self.database, kind, post["channel_id"], post["day"], error.status)
                 self._retry_after[key] = monotonic() + 60
                 continue
             async with self.database.transaction() as connection:
@@ -145,6 +148,7 @@ class DailyRankingPosts:
                         WHERE day = ? AND guild_id = ? AND published_revision < ?""",
                         (str(message_id), revision, *key[:2], revision),
                     )
+                await announcement_health.recovered(connection, kind, post["channel_id"], post["day"])
             self._retry_after.pop(key, None)
 
     async def _schedule_final(self, day: date) -> None:

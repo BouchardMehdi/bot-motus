@@ -1,17 +1,33 @@
 """Sauvegarde et restauration de la base SQLite de Motus."""
 
 import argparse
+import logging
 import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import time
 
 from dotenv import load_dotenv
 
 from .config import database_path_from_environment
 from .database import MIGRATIONS_PATH
+
+logger = logging.getLogger(__name__)
+
+
+def _backup_stamp(database: Path) -> Path:
+    database = database.resolve()
+    return database.with_name(f"{database.name}.sqlite-backup-stamp")
+
+
+def last_backup_at(database: Path) -> int | None:
+    try:
+        return int(_backup_stamp(database).read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return None
 
 
 def _check_database(connection: sqlite3.Connection) -> None:
@@ -54,6 +70,18 @@ def save_backup(database: Path, file: Path) -> None:
     file = file.resolve()
     with _snapshot(database, file) as copy:
         os.link(copy, file)
+    stamp = _backup_stamp(database)
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="ascii", dir=stamp.parent, prefix=".motus-", delete=False) as receipt:
+            temporary_path = Path(receipt.name)
+            receipt.write(str(int(time())))
+        os.replace(temporary_path, stamp)
+    except OSError:
+        logger.warning("La sauvegarde a été créée mais sa date n’a pas pu être enregistrée dans le diagnostic.")
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def restore_backup(file: Path, database: Path) -> None:

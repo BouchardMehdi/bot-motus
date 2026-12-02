@@ -9,6 +9,7 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
+from . import admin_journal, announcement_health
 from .daily import PARIS, DailyService
 from .daily_discord import check_owner, open_daily
 from .duel_discord import DuelDiscord
@@ -110,7 +111,7 @@ class PanelDiscord:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             async with self._publish_lock:
-                channel, message, text = await self._publish_in(guild, channel)
+                channel, message, text = await self._publish_in(guild, channel, interaction.user.id)
         except OperationalError:
             logger.exception("Écriture SQLite impossible pour le panneau Motus.")
             await interaction.edit_original_response(content="Le panneau est momentanément indisponible.")
@@ -121,7 +122,7 @@ class PanelDiscord:
             view.add_item(discord.ui.Button(label="Aller au panneau Motus", url=f"https://discord.com/channels/{guild}/{channel}/{message}"))
             await interaction.edit_original_response(content=text, view=view)
 
-    async def _publish_in(self, guild: int, channel: int) -> tuple[int, int, str]:
+    async def _publish_in(self, guild: int, channel: int, actor: int) -> tuple[int, int, str]:
         database = self.daily.database
         async with database.connect() as connection:
             rows = await connection.execute_fetchall(
@@ -156,6 +157,13 @@ class PanelDiscord:
                         "INSERT INTO motus_panel_replacements (guild_id, channel_id, message_id) VALUES (?, ?, ?)",
                         (str(guild), old["channel_id"], old["message_id"]),
                     )
+                action = "Panneau publié"
+                detail = f"<#{channel}>"
+                if old is not None:
+                    action = "Panneau republié" if old["channel_id"] == str(channel) else "Panneau déplacé"
+                    if action == "Panneau déplacé":
+                        detail = f"<#{old['channel_id']}> → <#{channel}>"
+                await admin_journal.record(connection, action, detail, actor_id=actor, guild_id=guild)
         except OperationalError:
             try:
                 await message.delete()
@@ -210,12 +218,14 @@ class PanelDiscord:
                     )
                 except discord.HTTPException as error:
                     logger.warning("Impossible de publier le mot du jour dans le salon %s (%s).", channel_id, error.status)
+                    await announcement_health.failed(database, "daily", channel_id, today, error.status)
                     continue
                 async with database.transaction() as connection:
                     await connection.execute(
                         "UPDATE motus_panels SET last_daily_date = ? WHERE guild_id = ?",
                         (today, panel["guild_id"]),
                     )
+                    await announcement_health.recovered(connection, "daily", channel_id, today)
 
 
 class ConsultView(discord.ui.View):
