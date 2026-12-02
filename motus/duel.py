@@ -59,6 +59,7 @@ class DuelPlayer:
     rank: int | None
     best_correct: int = 0
     best_present: int = 0
+    share_hidden_attempts: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +96,7 @@ class DuelGrid:
     words: TrainingOptions
     status: DuelStatus
     expires_at: datetime
-    attempts: tuple[Attempt, ...]
+    attempts: tuple[Attempt | None, ...]
     page: int
     keyboard: dict[str, Tile] | None = None
 
@@ -384,7 +385,26 @@ class DuelService:
             if row["started_at"] is None:
                 raise DuelError("Ce duel n’a pas démarré.")
             player = await self._player(connection, number, user if target is None else target)
-            return await self._grid(connection, row, player, now, page=page)
+            shared = target is not None and target != user
+            if shared and player.share_hidden_attempts is None:
+                raise DuelError("Ce joueur garde sa grille privée.")
+            return await self._grid(
+                connection, row, player, now, page=page,
+                hidden_attempts=(player.share_hidden_attempts or 0) if shared else 0, shared=shared,
+            )
+
+    async def set_grid_sharing(self, guild: int, number: int, user: int, hidden_attempts: int | None) -> None:
+        if hidden_attempts is not None and not 0 <= hidden_attempts <= 2**53 - 1:
+            raise DuelError("Choisis un nombre d’essais à masquer valide.")
+        async with self._database.transaction() as connection:
+            row = await self._duel(connection, guild, number, self._now())
+            if row["status"] not in (DuelStatus.WAITING, DuelStatus.RUNNING, DuelStatus.FINISHED):
+                raise DuelError("Ce duel n’est plus disponible.")
+            await self._player(connection, number, user)
+            await connection.execute(
+                "UPDATE duel_players SET share_hidden_attempts = ? WHERE duel_id = ? AND user_id = ?",
+                (hidden_attempts, number, str(user)),
+            )
 
     async def play(
         self, guild: int, number: int, user: int, word: str, *, seen: int, submitted_at: datetime | None = None,
@@ -461,18 +481,28 @@ class DuelService:
         key = normalize_word(row["solution_key"], ignore_accents=True)
         return len(key) == DAILY_RULES.word_length and key == await self._daily.current_solution_key(connection, now=now)
 
-    async def _grid(self, connection: Connection, row: Row, player: DuelPlayer, now: datetime, *, page: int = 0) -> DuelGrid:
+    async def _grid(
+        self, connection: Connection, row: Row, player: DuelPlayer, now: datetime, *,
+        page: int = 0, hidden_attempts: int = 0, shared: bool = False,
+    ) -> DuelGrid:
         if await self._protected(connection, row, now):
             raise DuelGridProtected("La grille est momentanément indisponible.")
         page = max(0, min(page, (player.count - 1) // PAGE_SIZE))
         attempts = await connection.execute_fetchall(
-            "SELECT word, tiles FROM duel_attempts WHERE duel_id = ? AND user_id = ? ORDER BY ordinal DESC LIMIT ? OFFSET ?",
-            (row["id"], str(player.user_id), PAGE_SIZE, page * PAGE_SIZE),
+            """SELECT CASE WHEN ordinal > :hidden THEN word END AS word,
+                CASE WHEN ordinal > :hidden THEN tiles END AS tiles
+            FROM duel_attempts WHERE duel_id = :duel AND user_id = :user
+            ORDER BY ordinal DESC LIMIT :limit OFFSET :offset""",
+            {"hidden": hidden_attempts, "duel": row["id"], "user": str(player.user_id),
+             "limit": PAGE_SIZE, "offset": page * PAGE_SIZE},
         )
-        history = tuple(Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in reversed(attempts))
+        history = tuple(
+            None if item["word"] is None else Attempt(item["word"], tuple(map(Tile, item["tiles"].split(","))))
+            for item in reversed(attempts)
+        )
         words = _options(row).words
         keyboard = None
-        if player.count > PAGE_SIZE:
+        if not shared and player.count > PAGE_SIZE:
             played = await connection.execute_fetchall(
                 "SELECT DISTINCT word, tiles FROM duel_attempts WHERE duel_id = ? AND user_id = ?",
                 (row["id"], str(player.user_id)),
@@ -580,7 +610,7 @@ def _time(value: str | None) -> datetime | None:
 def _player(row: Row) -> DuelPlayer:
     return DuelPlayer(
         int(row["user_id"]), GameStatus(row["status"]), row["attempt_count"], _time(row["finished_at"]), row["rank"],
-        row["best_correct"], row["best_present"],
+        row["best_correct"], row["best_present"], row["share_hidden_attempts"],
     )
 
 

@@ -147,6 +147,7 @@ async def test_unlimited_duel_ranks_attempts_then_time_and_releases_grids(servic
     assert final.solution == "pomme"
     assert not final.time_elapsed
     assert [(player.user_id, player.rank) for player in final.players] == [(300, 1), (200, 2), (100, 3)]
+    await duels.set_grid_sharing(1, lobby.number, 100, 0)
     assert (await duels.grid(1, lobby.number, 200, target=100)).attempts[-1].word == "POMME"
     stats = await duels.stats(300)
     assert (stats.wins, stats.losses, stats.podiums) == (1, 0, 1)
@@ -239,7 +240,41 @@ async def test_duel_never_releases_a_solution_that_becomes_the_daily_word(servic
     clock[0] += timedelta(days=1)
     assert await duels.pending_panels() == [(1, lobby.number)]
     assert (await duels.panel(1, lobby.number)).solution == "pomme"
+    await duels.set_grid_sharing(1, lobby.number, 100, 0)
     assert (await duels.grid(1, lobby.number, 200, target=100)).attempts[0].word == "TABLE"
+
+
+@pytest.mark.asyncio
+async def test_grid_sharing_enforces_privacy_and_masks_chronological_attempts_across_pages(services):
+    duels, daily, lexicon, clock = services
+    lobby = await duels.create(1, 10, 100)
+    await duels.configure(1, lobby.number, 100, DuelOptions(TrainingOptions(GameRules(5, None))), revision=lobby.revision)
+    await duels.join(1, lobby.number, 200)
+    await duels.start(1, lobby.number, 100)
+    with pytest.raises(DuelError, match="ne participe pas"):
+        await duels.set_grid_sharing(1, lobby.number, 300, 0)
+    for seen in range(8):
+        await duels.play(1, lobby.number, 100, "TABLE", seen=seen)
+    await duels.play(1, lobby.number, 100, "POMME", seen=8)
+    await duels.abandon(1, lobby.number, 200)
+
+    with pytest.raises(DuelError, match="grille privée"):
+        await duels.grid(1, lobby.number, 200, target=100)
+    assert (await duels.grid(1, lobby.number, 100, page=1, target=100)).attempts[0].word == "TABLE"
+
+    await duels.set_grid_sharing(1, lobby.number, 100, 3)
+    restarted = DuelService(daily, lexicon, clock=lambda: clock[0])
+    older = await restarted.grid(1, lobby.number, 200, page=1, target=100)
+    recent = await restarted.grid(1, lobby.number, 200, target=100)
+    assert older.attempts == (None, None)
+    assert recent.attempts[0] is None and recent.attempts[-1].word == "POMME"
+    assert recent.keyboard is None and older.keyboard is None
+
+    await restarted.set_grid_sharing(1, lobby.number, 100, 0)
+    assert (await duels.grid(1, lobby.number, 200, page=1, target=100)).attempts[0].word == "TABLE"
+    await restarted.set_grid_sharing(1, lobby.number, 100, None)
+    with pytest.raises(DuelError, match="grille privée"):
+        await duels.grid(1, lobby.number, 200, page=1, target=100)
 
 
 @pytest.mark.asyncio
@@ -373,6 +408,7 @@ async def test_migration_removes_legacy_dm_delivery_and_preserves_active_grids(t
     await database.initialize()
     grid = await duels.grid(1, 1, 200)
     assert grid.attempts[0].word == "TABLE"
+    assert grid.player.share_hidden_attempts == 0
     assert not grid.words.rules.expand_ligatures
     async with database.connect() as connection:
         columns = await connection.execute_fetchall("PRAGMA table_info(duel_players)")

@@ -452,10 +452,17 @@ class DuelGridView(GameView):
         self.older.disabled = grid.page >= grid.last_page
         self.newer.disabled = grid.page == 0
         if self.guess.disabled:
+            self.actions.remove_item(self.guess)
+            self.actions.remove_item(self.abandon)
+        if target is not None and target != owner:
+            self.actions.remove_item(self.sharing)
+        if not self.actions.children:
             self.remove_item(self.actions)
         if not grid.last_page:
             self.remove_item(self.navigation)
-        self.add_card(grid_card(grid, active=not self.guess.disabled, emojis=emojis))
+        self.add_card(grid_card(
+            grid, active=not self.guess.disabled, emojis=emojis, show_sharing=target in (None, owner),
+        ))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner)
@@ -482,6 +489,10 @@ class DuelGridView(GameView):
             return await self.service.grid(self.grid.guild_id, self.grid.number, interaction.user.id)
 
         await self.update(interaction, abandon_and_refresh)
+
+    @actions.button(label="Partage de ma grille")
+    async def sharing(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(DuelSharingModal(self))
 
     async def _page(self, interaction: discord.Interaction, page: int) -> None:
         await self.update(interaction, lambda: self.service.grid(
@@ -520,8 +531,52 @@ class DuelGuessModal(discord.ui.Modal):
         ))
 
 
+class DuelSharingModal(discord.ui.Modal):
+    def __init__(self, view: DuelGridView) -> None:
+        super().__init__(title="Partage de ma grille", timeout=900)
+        self.duel_view = view
+        hidden = view.grid.player.share_hidden_attempts
+        current = "private" if hidden is None else "partial" if hidden else "full"
+        self.mode = discord.ui.Select(options=[
+            discord.SelectOption(label=label, value=value, default=value == current)
+            for value, label in (("private", "Grille privée"), ("partial", "Premiers essais masqués"),
+                                 ("full", "Grille complète"))
+        ])
+        self.count = discord.ui.TextInput(required=False, max_length=16, default=str(hidden) if hidden else None)
+        self.add_item(discord.ui.Label(text="Visibilité à la fin du duel", component=self.mode))
+        self.add_item(discord.ui.Label(
+            text="Nombre de premiers essais à masquer", description="Pour le mode masqué. Par défaut, 2 essais.",
+            component=self.count,
+        ))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_owner(interaction, self.duel_view.owner)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        mode = self.mode.values[0]
+        hidden = None
+        if mode == "full":
+            hidden = 0
+        elif mode == "partial":
+            raw = self.count.value.strip() or "2"
+            if not raw.isascii() or not raw.isdecimal() or int(raw) == 0:
+                await interaction.response.send_message("Saisis un nombre d’essais supérieur à zéro.", ephemeral=True)
+                return
+            hidden = int(raw)
+
+        view = self.duel_view
+
+        async def save_and_refresh() -> DuelGrid:
+            grid = view.grid
+            await view.service.set_grid_sharing(grid.guild_id, grid.number, interaction.user.id, hidden)
+            return await view.service.grid(grid.guild_id, grid.number, interaction.user.id, page=grid.page)
+
+        await view.update(interaction, save_and_refresh)
+
+
 def grid_card(
     grid: DuelGrid, *, active: bool, emojis: GridTiles | None = None, played_on: date | None = None,
+    show_sharing: bool = False,
 ) -> discord.ui.Container:
     rules = grid.words.rules
     count = grid.player.count
@@ -531,6 +586,12 @@ def grid_card(
         text += f"\nFin {discord.utils.format_dt(grid.expires_at, 'R')}"
     elif grid.status is DuelStatus.FINISHED and played_on is None:
         text += "\nLe duel est terminé. Les résultats sont affichés dans le salon."
+    if show_sharing:
+        hidden = grid.player.share_hidden_attempts
+        visibility = "Privée" if hidden is None else f"{hidden} premier(s) essai(s) masqué(s)" if hidden else "Complète"
+        text += f"\nPartage après le duel · **{visibility}**"
+    elif any(attempt is None for attempt in grid.attempts):
+        text += "\nLes cases sombres masquent les premiers essais à la demande du joueur."
     row_count = len(grid.attempts) if grid.page else min(PAGE_SIZE, rules.max_attempts or PAGE_SIZE)
     first = count - grid.page * PAGE_SIZE - len(grid.attempts) + 1
     title = f"Grille du duel #{grid.number}"
@@ -539,7 +600,9 @@ def grid_card(
     return game_card(
         title, text,
         grid=attempt_text(grid.attempts, rules, row_count=row_count, first=first, active=active, emojis=emojis),
-        keyboard=keyboard_text(grid.attempts, rules, grid.keyboard, emojis=emojis) if active else None,
+        keyboard=keyboard_text(
+            tuple(attempt for attempt in grid.attempts if attempt is not None), rules, grid.keyboard, emojis=emojis,
+        ) if active else None,
         won=grid.player.status is GameStatus.WON,
         footer=attempt_page_footer(grid.page, grid.last_page, first, len(grid.attempts)),
     )
@@ -550,7 +613,11 @@ class DuelResultsView(discord.ui.View):
         super().__init__(timeout=900)
         self.owner = owner
         menu = discord.ui.Select(placeholder="Afficher la grille d’un joueur", options=[
-            discord.SelectOption(label=f"Joueur au rang {player.rank}", value=str(player.user_id), description=_PLAYER[player.status])
+            discord.SelectOption(
+                label=f"Joueur au rang {player.rank}", value=str(player.user_id),
+                description="Grille privée" if player.share_hidden_attempts is None and player.user_id != owner
+                else _PLAYER[player.status],
+            )
             for player in panel.players
         ])
 

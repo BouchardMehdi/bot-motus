@@ -167,6 +167,8 @@ Le délai et les propositions survivent au redémarrage. Les boutons du salon re
 
 Après un duel, un participant peut cliquer sur **Revanche** pour ouvrir un salon d’attente dans le même canal. Ce premier clic confirme sa place. Les autres anciens participants cliquent sur **Confirmer ma place** dans le nouveau salon ou sur **Revanche** dans les résultats. Le créateur peut lancer la partie à partir de deux confirmations. Motus reprend les réglages du duel précédent et tire un autre mot.
 
+Le bouton **Partage de ma grille**, sur ta grille privée, règle ce que les autres peuvent consulter dans **Voir les grilles** après le duel. Tu peux choisir **Grille privée**, **Grille complète** ou **Premiers essais masqués** et indiquer combien d’essais masquer à partir du premier. Les nouvelles grilles sont privées par défaut. Les grilles déjà enregistrées gardent leur visibilité jusqu’à ce que leur propriétaire la modifie. Le réglage s’applique aux nouvelles consultations et les résultats du duel restent visibles.
+
 Dans `/profil`, la victoire en duel est réservée au premier joueur classé qui a trouvé le mot. Les temps moyen et record portent sur les résolutions réussies, regroupées par réglages. Le profil affiche les quatre configurations réussies les plus récentes.
 
 ## Intégrer le moteur de jeu
