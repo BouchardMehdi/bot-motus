@@ -12,6 +12,7 @@ from .duel_discord import options_text
 from .grid_tiles import GridTiles, tiles_for
 from .profile import ProfileService, ProfileStats
 from .training import TrainingCounts, TrainingService
+from .weekly_summary_discord import show_summary
 
 logger = logging.getLogger(__name__)
 _NUMBER_EMOJIS = tuple(f"{number}\ufe0f\u20e3" for number in range(10)) + ("🔟",)
@@ -134,6 +135,8 @@ class ProfileView(discord.ui.View):
         self.duel_service = duels
         if not selector:
             self.remove_item(self.select_player)
+        if player.id != owner:
+            self.remove_item(self.weekly)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner)
@@ -152,6 +155,13 @@ class ProfileView(discord.ui.View):
     async def duels(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.defer()
         await self.show(interaction, "duels")
+
+    @discord.ui.button(label="Bilan de la semaine", row=0)
+    async def weekly(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.player.id:
+            await interaction.response.send_message("Le bilan est réservé à son propriétaire.", ephemeral=True)
+            return
+        await show_summary(interaction, interaction.client.weekly_summary)
 
     @discord.ui.select(cls=discord.ui.UserSelect, placeholder="Consulter le profil d’un autre joueur", row=1)
     async def select_player(self, interaction: discord.Interaction, menu: discord.ui.UserSelect) -> None:

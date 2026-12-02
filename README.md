@@ -123,7 +123,9 @@ Lancer `/profil` pour voir ses statistiques ou renseigner l’option **joueur** 
 
 Les statistiques portent sur les parties quotidiennes terminées par une victoire ou une défaite. Une journée manquée interrompt la série à minuit, heure de Paris. Une défaite interrompt la série dès le dernier essai. Chaque partie est comptée une seule fois, quel que soit le serveur Discord depuis lequel elle a été jouée.
 
-Le profil calcule les points à partir des parties sauvegardées avec `motus.scoring.daily_points`. Ce barème peut aussi servir au calcul des classements pour obtenir le même total.
+Le profil et le classement hebdomadaire utilisent le même barème du Mot du jour, de 7 points au premier essai à 1 point au septième.
+
+Dans son propre `/profil`, le bouton **Bilan de la semaine** ouvre une carte privée. Chaque lundi à 8 h, heure de Paris, elle se met à jour pour la semaine écoulée et indique les dates du lundi au dimanche. Elle compare à la semaine précédente les parties jouées, les victoires, le taux de réussite, la moyenne d’essais sur les victoires et les points. Pour recevoir automatiquement le bilan par message privé Discord, activer **Recevoir le bilan en privé** et autoriser les messages privés du bot. L’envoi concerne les semaines avec au moins une partie terminée du Mot du jour ou une proposition au défi.
 
 ## Consulter les résultats, le classement et l’historique
 
@@ -133,7 +135,7 @@ Le classement affiche la grille de chaque joueur dans l’ordre des rangs, y com
 
 Quand des joueurs terminent leur partie, Motus les regroupe dans la prochaine publication du classement du salon. Sur un serveur sans panneau, la première proposition de la journée réserve le salon de publication. À minuit, heure de Paris, Motus publie le classement final de la journée écoulée.
 
-**`/classement_hebdo`** ou **Consulter → Classement hebdomadaire** affiche publiquement la semaine en cours, du lundi au dimanche (heure de Paris). L’option **jour** sélectionne la semaine qui contient cette date. Le classement additionne les places quotidiennes et le plus petit total l’emporte. Une absence ou une défaite compte comme la dernière place du jour. Une journée sans joueur classé ne compte pas, et seuls les joueurs classés au moins une fois dans la semaine apparaissent. Les totaux identiques donnent des ex æquo.
+**`/classement_hebdo`** ou **Consulter → Classement hebdomadaire** affiche publiquement la semaine en cours, du lundi au dimanche, heure de Paris. L’option **jour** sélectionne la semaine qui contient cette date. Motus additionne les points des mots du jour et le bonus du défi du week-end. Les victoires quotidiennes rapportent de 7 à 1 point selon le nombre d’essais. Les défaites, les parties expirées et les absences rapportent 0 point. Les joueurs avec le plus de points sont en tête. Les totaux identiques donnent des ex æquo. La commande applique aussi ce barème aux semaines passées.
 
 Chaque lundi à minuit, heure de Paris, Motus publie le classement de la semaine passée dans le salon du panneau ou, à défaut, le dernier salon où il a publié un classement quotidien la semaine passée. Une publication mise en attente est reprise après un redémarrage.
 
@@ -145,6 +147,21 @@ Les annonces finales et les commandes qui consultent une période terminée peuv
 Les deux commandes répondent en privé. Les boutons **Précédent** et **Suivant** permettent de parcourir les listes longues.
 
 Les boutons **Page d’essais** servent aussi à parcourir la grille d’un entraînement ou d’un duel en cours lorsque la partie dépasse sept essais.
+
+## Jouer au défi du week-end
+
+Chaque samedi à 14 h, heure de Paris, Motus annonce le défi dans le salon du panneau. Lancer `/weekend` ou cliquer sur **Jouer au défi** pour ouvrir sa grille privée. Le mot est commun à tous les serveurs et chaque joueur peut reprendre sa partie jusqu’au lundi à 0 h. Après la clôture, `/weekend` permet de retrouver son résultat. Pendant un autre défi, utiliser l’option **dernier** pour revoir sa dernière partie fermée.
+
+La longueur est tirée parmi celles disponibles dans le lexique à partir de trois lettres. Les accents sont ignorés. Les pluriels, les formes féminines, les noms propres et les verbes conjugués sont autorisés ou écartés indépendamment à chaque tirage. Une règle activée indique que la catégorie est possible. La fréquence du mot dans le corpus détermine la difficulté.
+
+| Longueur | Courant | Intermédiaire | Rare |
+| --- | ---: | ---: | ---: |
+| 3 à 4 lettres | 4 essais | 5 essais | 6 essais |
+| 5 à 7 lettres | 5 essais | 6 essais | 7 essais |
+| 8 à 10 lettres | 6 essais | 7 essais | 8 essais |
+| 11 lettres et plus | 7 essais | 8 essais | 9 essais |
+
+Une victoire rapporte autant de points que le mot a de lettres, avec un bonus de 0, 2 ou 4 points selon la difficulté et un point de moins par essai après le premier, avec un minimum de 1 point. Une défaite rapporte 0 point. Ces points alimentent le classement hebdomadaire de la semaine qui inclut le samedi du défi. La série du Mot du jour se calcule uniquement à partir des parties quotidiennes.
 
 ## Jouer en entraînement
 

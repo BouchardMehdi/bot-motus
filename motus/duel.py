@@ -15,6 +15,7 @@ from .daily import PARIS, DailyService
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon
 from .word_votes import retired_solution_keys
+from .weekend import weekend_keys
 from .training import PAGE_SIZE, Difficulty, TrainingOptions
 from . import maintenance
 
@@ -472,6 +473,7 @@ class DuelService:
         daily_key = await self._daily.current_solution_key(connection, now=now)
         excluded = await retired_solution_keys(connection)
         excluded.add(daily_key)
+        excluded.update(await weekend_keys(connection, now.astimezone(PARIS).date()))
         if previous is not None:
             excluded.add(normalize_word(previous, ignore_accents=True))
         return tuple(word for word in self._lexicon.solutions(options.words.rules, options.words.filters())
@@ -481,6 +483,8 @@ class DuelService:
         if row["solution_key"] is None:
             return False
         key = normalize_word(row["solution_key"], ignore_accents=True)
+        if key in await weekend_keys(connection, now.astimezone(PARIS).date()):
+            return True
         return len(key) == DAILY_RULES.word_length and key == await self._daily.current_solution_key(connection, now=now)
 
     async def _grid(

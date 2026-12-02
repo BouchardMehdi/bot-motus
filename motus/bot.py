@@ -7,7 +7,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 from .admin_discord import admin_commands, publish_maintenance_announcements
-from .daily import DailyService
+from .daily import DailyGameError, DailyService
 from .daily_discord import daily_command
 from .duel import DuelService
 from .duel_discord import DuelButton, DuelDiscord, duel_commands
@@ -23,7 +23,11 @@ from .results import ResultsService
 from .results_discord import results_command
 from .training import TrainingService
 from .training_discord import training_command
+from .weekend import WeekendError, WeekendService
+from .weekend_discord import WeekendButton, announce_weekend, weekend_command
+from .weekly import WeeklySummaryService
 from .weekly_ranking_discord import PublicWeeklyRankingButton, WeeklyRankingPosts, weekly_ranking_command
+from .weekly_summary_discord import send_weekly_summaries
 from .word_votes import WordVotes
 from .word_votes_discord import word_votes_command
 
@@ -40,6 +44,8 @@ class MotusBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.database = daily.database
         self.word_votes = WordVotes(daily)
+        self.weekend = WeekendService(daily, daily.lexicon)
+        self.weekly_summary = WeeklySummaryService(daily.database)
         self.grid_tiles = GridTiles()
         self.test_guild = discord.Object(id=test_guild_id) if test_guild_id else None
         self.admin_guild = None
@@ -67,11 +73,12 @@ class MotusBot(discord.Client):
         self.tree.add_command(training_command(training))
         self.tree.add_command(duel_commands(self.duel_ui))
         self.tree.add_command(word_votes_command(self.word_votes))
+        self.tree.add_command(weekend_command(self.weekend))
         for command in feedback_commands(feedback_channel_id):
             self.tree.add_command(command)
 
     async def setup_hook(self) -> None:
-        self.add_dynamic_items(DuelButton, MotusPanelButton, PublicRankingButton, PublicWeeklyRankingButton)
+        self.add_dynamic_items(DuelButton, MotusPanelButton, PublicRankingButton, PublicWeeklyRankingButton, WeekendButton)
         if self.application_id is not None:
             try:
                 self.grid_tiles = GridTiles(await self.fetch_application_emojis())
@@ -98,6 +105,8 @@ class MotusBot(discord.Client):
             self._weekly_ranking_announcements.start()
         if not self._maintenance_announcements.is_running():
             self._maintenance_announcements.start()
+        if not self._weekend_and_summary.is_running():
+            self._weekend_and_summary.start()
 
     @tasks.loop(seconds=10)
     async def _maintenance_announcements(self) -> None:
@@ -136,10 +145,24 @@ class MotusBot(discord.Client):
         except OperationalError:
             logger.exception("Impossible de synchroniser les salons de duel avec SQLite.")
 
+    @tasks.loop(minutes=1)
+    async def _weekend_and_summary(self) -> None:
+        try:
+            await announce_weekend(self, self.database, self.weekend)
+        except (WeekendError, DailyGameError) as error:
+            logger.warning("%s", error)
+        except OperationalError:
+            logger.exception("Impossible de synchroniser les annonces du défi du week-end.")
+        try:
+            await send_weekly_summaries(self, self.weekly_summary, datetime.now(UTC))
+        except OperationalError:
+            logger.exception("Impossible de synchroniser les bilans personnels.")
+
     async def close(self) -> None:
         self._duel_updates.cancel()
         self._daily_announcements.cancel()
         self._ranking_updates.cancel()
         self._weekly_ranking_announcements.cancel()
         self._maintenance_announcements.cancel()
+        self._weekend_and_summary.cancel()
         await super().close()

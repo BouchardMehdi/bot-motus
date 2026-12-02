@@ -28,8 +28,8 @@ async def test_weekly_command_displays_a_selected_week_publicly(monkeypatch):
     interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
     response = interaction.edit_original_response.await_args.kwargs
     assert "Du 23/11/2026 au 29/11/2026" in response["embed"].description
-    assert "🥇 <@456>\nLun.\u00a0`1er` · Mar.\u00a0`2e` · Mer.\u00a0`—` · Jeu.\u00a0`…`\nVen." in response["embed"].description
-    assert response["embed"].footer.text == "— Pas classé · … À venir"
+    assert "🥇 <@456> · **3 pts** · Défi **+0**\nLun.\u00a0`1` · Mar.\u00a0`2` · Mer.\u00a0`—` · Jeu.\u00a0`…`\nVen." in response["embed"].description
+    assert response["embed"].footer.text == "— Pas de résultat · … À venir"
     assert response["allowed_mentions"].users is False
     assert "Belle semaine" not in response["embed"].description
 
@@ -80,7 +80,7 @@ async def test_weekly_publication_uses_paris_midnight_and_retries_durably(tmp_pa
     service.weekly_ranking.assert_awaited_once_with(start)
     message = panel.send.await_args.kwargs
     assert "Dim.\u00a0`—`" in message["embed"].description
-    assert message["embed"].footer.text == "Page 1 · — Pas classé"
+    assert message["embed"].footer.text == "Page 1 · — Pas de résultat"
     assert "**Première place ·** <@456>\nBravo !" in message["embed"].description
     assert "**Dernière place ·** <@789>\nÀ lundi !" in message["embed"].description
     assert message["view"].is_persistent()

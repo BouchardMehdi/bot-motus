@@ -8,6 +8,7 @@ from motus.config import ConfigurationError, Settings
 from motus.daily import DailyService
 from motus.database import Database
 from motus.duel import DuelService
+from motus.lexicon import Lexicon
 from motus.training import TrainingService
 
 
@@ -15,6 +16,7 @@ from motus.training import TrainingService
 def daily_service(tmp_path):
     daily = Mock(spec=DailyService)
     daily.database = Database(tmp_path / "motus.db")
+    daily.lexicon = Lexicon([])
     return daily
 
 
@@ -71,7 +73,7 @@ async def test_command_sync(monkeypatch, guild_id, daily_service):
         sync.assert_awaited_once_with(guild=guild)
         commands = {command.name for command in bot.tree.get_commands(guild=guild)}
         assert {"aide", "regles", "motus", "profil", "resultats", "classement", "classement_hebdo",
-                "historique", "entrainement", "duel", "suggestion", "signalement"} <= commands
+                "historique", "entrainement", "duel", "weekend", "suggestion", "signalement"} <= commands
         assert not bot.intents.message_content
 
 

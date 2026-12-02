@@ -115,6 +115,9 @@ class Lexicon:
         """Renvoie le validateur de clés normalisées attendu par Game.play."""
         return self._guess_keys.get((rules.word_length, rules.ignore_accents, rules.expand_ligatures), set()).__contains__
 
+    def word_lengths(self) -> tuple[int, ...]:
+        return tuple(sorted(length for length, expanded in self._entries if expanded))
+
     def daily_solutions(self) -> tuple[str, ...]:
         return tuple(
             word for word in self.solutions(DAILY_RULES, _DAILY_FILTERS)

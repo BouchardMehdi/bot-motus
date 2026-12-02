@@ -97,9 +97,13 @@ class WordVotes:
                 _PLAYED + """SELECT DISTINCT poll.solution_key, poll.word FROM word_polls AS poll
                 JOIN eligible ON eligible.key = poll.solution_key
                 WHERE eligible.user_id = :user AND poll.retired_at IS NULL AND poll.solution_key <> :current
+                    AND NOT EXISTS (
+                        SELECT 1 FROM weekend_words AS weekend WHERE weekend.solution_key = poll.solution_key
+                        AND weekend.opens_at <= :now AND weekend.closes_at > :now
+                    )
                 ORDER BY poll.word COLLATE NOCASE, poll.solution_key LIMIT 25 OFFSET :offset""",
                 {"today": now.astimezone(_PARIS).date().isoformat(), "user": str(user),
-                 "current": current, "offset": page * 25},
+                 "current": current, "now": now.astimezone(UTC).isoformat(), "offset": page * 25},
             )
             return tuple((row["solution_key"], row["word"]) for row in rows)
 
@@ -139,6 +143,12 @@ class WordVotes:
         if protected_key is None:
             protected_key = await self._daily.current_solution_key(connection, now=now)
         if key == protected_key:
+            raise WordVoteError("Ce vote est momentanément indisponible.")
+        timestamp = now.astimezone(UTC).isoformat()
+        if await connection.execute_fetchall(
+            "SELECT 1 FROM weekend_words WHERE solution_key=? AND opens_at<=? AND closes_at>?",
+            (key, timestamp, timestamp),
+        ):
             raise WordVoteError("Ce vote est momentanément indisponible.")
         row, = await connection.execute_fetchall(
             _PLAYED + """SELECT COALESCE(poll.word, :word) AS word, poll.retired_at,
