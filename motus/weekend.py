@@ -1,0 +1,228 @@
+"""Défi commun du samedi 14 h au lundi minuit, heure de Paris."""
+
+import json
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from math import nextafter
+from secrets import choice
+from sqlite3 import Row
+from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
+
+from aiosqlite import Connection
+
+from . import maintenance
+from .game import Attempt, Game, GameRules, GameStatus, normalize_word
+from .lexicon import Lexicon, SolutionFilters
+from .word_votes import retired_solution_keys
+
+if TYPE_CHECKING:
+    from .daily import DailyService
+
+PARIS = ZoneInfo("Europe/Paris")
+DIFFICULTIES = ("Courant", "Intermédiaire", "Rare")
+_FREQUENCIES = ((10, None), (1, nextafter(10, 0)), (None, nextafter(1, 0)))
+
+
+class WeekendError(ValueError):
+    """Le défi demandé est absent ou inaccessible."""
+
+
+def week_start(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def weekend_window(week: date) -> tuple[datetime, datetime]:
+    saturday = week + timedelta(days=5)
+    return (
+        datetime.combine(saturday, time(14), PARIS).astimezone(UTC),
+        datetime.combine(week + timedelta(days=7), time.min, PARIS).astimezone(UTC),
+    )
+
+
+async def weekend_keys(connection: Connection, today: date) -> set[str]:
+    if today.weekday() < 5:
+        return set()
+    rows = await connection.execute_fetchall(
+        "SELECT solution_key FROM weekend_words WHERE week=?", (week_start(today).isoformat(),),
+    )
+    return {row[0] for row in rows}
+
+
+@dataclass(frozen=True, slots=True)
+class WeekendRules:
+    length: int
+    difficulty: int
+    plurals: bool
+    feminine: bool
+    proper: bool
+    conjugated: bool
+
+    @property
+    def game(self) -> GameRules:
+        base = 4 if self.length <= 4 else 5 if self.length <= 7 else 6 if self.length <= 10 else 7
+        return GameRules(self.length, base + self.difficulty)
+
+    def points(self, attempts: int) -> int:
+        return max(1, self.length + 2 * self.difficulty - (attempts - 1))
+
+
+@dataclass(frozen=True, slots=True)
+class WeekendBoard:
+    week: date
+    rules: WeekendRules
+    status: GameStatus
+    attempts: tuple[Attempt, ...]
+    closes_at: datetime
+    score: int = 0
+    solution: str | None = None
+    protected: bool = False
+
+
+class WeekendService:
+    def __init__(
+        self, daily: "DailyService", lexicon: Lexicon, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._daily = daily
+        self._database = daily.database
+        self._lexicon = lexicon
+        self._clock = clock
+
+    async def current(self) -> WeekendBoard | None:
+        async with self._database.transaction() as connection:
+            now = self._clock().astimezone(UTC)
+            puzzle = await self._current(connection, now)
+            return self._preview(puzzle) if puzzle else None
+
+    async def _current(self, connection: Connection, now: datetime) -> Row | None:
+        week = week_start(now.astimezone(PARIS).date())
+        opens, closes = weekend_window(week)
+        if not opens <= now < closes:
+            return None
+        rows = await connection.execute_fetchall("SELECT * FROM weekend_words WHERE week=?", (week.isoformat(),))
+        if rows:
+            return rows[0]
+        excluded = await retired_solution_keys(connection)
+        excluded.add(await self._daily.current_solution_key(connection, now=now))
+        reserved = await connection.execute_fetchall(
+            """SELECT solution_key FROM training_games WHERE status='in_progress'
+            UNION SELECT solution_key FROM duels WHERE status='running' AND expires_at > ?""", (now.isoformat(),),
+        )
+        excluded.update(normalize_word(row[0], ignore_accents=True) for row in reserved)
+        flags = tuple(choice((False, True)) for _ in range(4))
+        pools: dict[int, list[tuple[WeekendRules, tuple[str, ...]]]] = {}
+        for difficulty, (min_frequency, max_frequency) in enumerate(_FREQUENCIES):
+            filters = SolutionFilters(
+                allow_plurals=flags[0], allow_feminines=flags[1], allow_proper_nouns=flags[2],
+                allow_conjugated=flags[3], min_frequency=min_frequency, max_frequency=max_frequency,
+            )
+            for length in self._lexicon.word_lengths():
+                if length < 3:
+                    continue
+                rules = WeekendRules(length, difficulty, *flags)
+                candidates = tuple(
+                    word for word in self._lexicon.solutions(rules.game, filters)
+                    if rules.game.key(word) not in excluded
+                )
+                if candidates:
+                    pools.setdefault(length, []).append((rules, candidates))
+        if not pools:
+            raise WeekendError("Aucune solution n’est disponible pour le défi du week-end.")
+        options = pools[choice(tuple(pools))]
+        rules, candidates = choice([option for option in options if len(option[1]) >= 3] or options)
+        word = choice(candidates)
+        saved, = await connection.execute_fetchall(
+            """INSERT INTO weekend_words VALUES (?,?,?,?,?,?) RETURNING *""",
+            (week.isoformat(), word, rules.game.key(word), json.dumps(asdict(rules)), opens.isoformat(), closes.isoformat()),
+        )
+        return saved
+
+    @staticmethod
+    def _preview(puzzle: Row) -> WeekendBoard:
+        return WeekendBoard(
+            date.fromisoformat(puzzle["week"]), WeekendRules(**json.loads(puzzle["rules"])),
+            GameStatus.IN_PROGRESS, (), datetime.fromisoformat(puzzle["closes_at"]),
+        )
+
+    async def open(self, user: int, *, previous: bool = False, expected: date | None = None) -> WeekendBoard:
+        async with self._database.transaction() as connection:
+            now = self._clock().astimezone(UTC)
+            current = await self._current(connection, now)
+            puzzle = None if previous else current
+            if expected is not None and (puzzle is None or puzzle["week"] != expected.isoformat()):
+                raise WeekendError("Ce défi est terminé. Utilise `/weekend` pour retrouver ta grille.")
+            if puzzle is None:
+                rows = await connection.execute_fetchall(
+                    """SELECT puzzle.* FROM weekend_words AS puzzle JOIN weekend_games AS game USING (week)
+                    WHERE game.user_id=? AND puzzle.closes_at<=? ORDER BY puzzle.week DESC LIMIT 1""",
+                    (str(user), now.isoformat()),
+                )
+                if not rows:
+                    raise WeekendError("Le défi ouvre le samedi à 14 h, heure de Paris. Aucun ancien défi à afficher.")
+                puzzle = rows[0]
+            keys = (puzzle["week"], str(user))
+            game = await self._game_row(connection, keys)
+            if game is None:
+                if await maintenance.is_active(connection):
+                    raise WeekendError(maintenance.MESSAGE)
+                game, = await connection.execute_fetchall(
+                    """INSERT INTO weekend_games(week,user_id,status) VALUES (?,?,'in_progress') RETURNING *""", keys,
+                )
+            return await self._board(connection, puzzle, game, now)
+
+    @staticmethod
+    async def _game_row(connection: Connection, keys: tuple[str, str]) -> Row | None:
+        rows = await connection.execute_fetchall("SELECT * FROM weekend_games WHERE week=? AND user_id=?", keys)
+        return rows[0] if rows else None
+
+    async def play(self, user: int, week: date, word: str, *, seen: int) -> WeekendBoard:
+        async with self._database.transaction() as connection:
+            now = self._clock().astimezone(UTC)
+            puzzle = await self._current(connection, now)
+            if puzzle is None or puzzle["week"] != week.isoformat():
+                raise WeekendError("Ce défi est terminé. Relance `/weekend` pour voir ton résultat.")
+            keys = (puzzle["week"], str(user))
+            record = await self._game_row(connection, keys)
+            if record is None or record["status"] != GameStatus.IN_PROGRESS:
+                raise WeekendError("Cette partie est terminée ou indisponible.")
+            game = await self._game(connection, puzzle, record, GameStatus.IN_PROGRESS)
+            if len(game.attempts) != seen:
+                raise WeekendError("La grille a changé. Relance `/weekend` pour la reprendre.")
+            rules = WeekendRules(**json.loads(puzzle["rules"]))
+            validator = self._lexicon.validator(rules.game)
+            attempt = game.play(word, is_allowed=lambda key: key == puzzle["solution_key"] or validator(key))
+            await connection.execute("INSERT INTO weekend_attempts VALUES (?,?,?,?)", (*keys, seen + 1, attempt.word))
+            score = rules.points(seen + 1) if game.status is GameStatus.WON else 0
+            updated, = await connection.execute_fetchall(
+                "UPDATE weekend_games SET status=?, score=? WHERE week=? AND user_id=? RETURNING *",
+                (game.status.value, score, *keys),
+            )
+            return await self._board(connection, puzzle, updated, now)
+
+    @staticmethod
+    async def _game(connection: Connection, puzzle: Row, record: Row, status: GameStatus) -> Game:
+        rows = await connection.execute_fetchall(
+            "SELECT word FROM weekend_attempts WHERE week=? AND user_id=? ORDER BY ordinal",
+            (puzzle["week"], record["user_id"]),
+        )
+        rules = WeekendRules(**json.loads(puzzle["rules"]))
+        return Game.restore(puzzle["solution"], rules.game, [row[0] for row in rows], status=status)
+
+    async def _board(self, connection: Connection, puzzle: Row, record: Row, now: datetime) -> WeekendBoard:
+        preview = self._preview(puzzle)
+        status = GameStatus(record["status"])
+        closed = now >= preview.closes_at
+        if closed and status is GameStatus.IN_PROGRESS:
+            status = GameStatus.EXPIRED
+            await connection.execute("UPDATE weekend_games SET status='expired' WHERE week=? AND user_id=?",
+                                     (puzzle["week"], record["user_id"]))
+        protected = False
+        if closed:
+            today = now.astimezone(PARIS).date()
+            keys = await weekend_keys(connection, today)
+            keys.add(await self._daily.current_solution_key(connection, now=now))
+            protected = puzzle["solution_key"] in keys
+        attempts = () if protected else (await self._game(connection, puzzle, record, status)).attempts
+        solution = puzzle["solution"].upper() if not protected and (closed or status is GameStatus.WON) else None
+        return WeekendBoard(preview.week, preview.rules, status, attempts, preview.closes_at, record["score"], solution, protected)

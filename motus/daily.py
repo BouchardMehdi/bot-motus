@@ -12,6 +12,7 @@ from aiosqlite import Connection
 from .database import Database
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, normalize_word
 from .lexicon import Lexicon
+from .weekend import weekend_keys
 from .word_votes import retired_solution_keys
 from . import maintenance
 
@@ -41,6 +42,7 @@ class DailyService:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.database = database
+        self.lexicon = lexicon
         self._validators = {expand: lexicon.daily_validator(expand_ligatures=expand) for expand in (False, True)}
         self._clock = clock
         self._solutions = {
@@ -142,7 +144,7 @@ class DailyService:
 
         cycle = (await connection.execute_fetchall("SELECT COALESCE(MAX(cycle), 1) FROM daily_words"))[0][0]
         used = await connection.execute_fetchall("SELECT solution_key FROM daily_words WHERE cycle = ?", (cycle,))
-        candidates = self._solutions.keys() - await retired_solution_keys(connection)
+        candidates = self._solutions.keys() - await retired_solution_keys(connection) - await weekend_keys(connection, day)
         if not candidates:
             raise DailyGameError("Le lexique ne contient plus de solution pour le mot du jour.")
         available = candidates - {normalize_word(row["solution_key"], ignore_accents=True) for row in used}

@@ -1,0 +1,147 @@
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import Mock
+
+import discord
+import pytest
+import pytest_asyncio
+
+from motus.daily import DailyService
+from motus.database import Database
+from motus.game import GameStatus
+from motus.lexicon import Analysis, Entry, Lexicon
+from motus.results import ResultsService
+from motus.weekend import WeekendError, WeekendService, weekend_window
+from motus.weekend_discord import announce_weekend, weekend_command
+from motus.weekly import ModeSummary, WeeklySummaryService, summary_release
+from motus.weekly_summary_discord import send_weekly_summaries
+
+
+WEEK = date(2026, 11, 30)
+
+
+@pytest_asyncio.fixture
+async def services(tmp_path, monkeypatch):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    clock = [weekend_window(WEEK)[0] - timedelta(seconds=1)]
+    daily = DailyService(database, Lexicon([Entry("pomme", 12, (Analysis("pomme", "NOM"),))]),
+                         clock=lambda: clock[0])
+    lexicon = Lexicon([
+        Entry("âge", 10, (Analysis("âge", "NOM"),)),
+        Entry("mur", 10, (Analysis("mur", "NOM"),)),
+        Entry("extraordinaire", 0.5, (Analysis("extraordinaire", "ADJ"),)),
+    ])
+    flags = iter((True, False, True, False))
+    monkeypatch.setattr("motus.weekend.choice", lambda items: next(flags) if items == (False, True) else items[0])
+    weekend = WeekendService(daily, lexicon, clock=lambda: clock[0])
+    summaries = WeeklySummaryService(database, clock=lambda: clock[0])
+    return daily, weekend, summaries, clock
+
+
+@pytest.mark.asyncio
+async def test_weekend_is_shared_resumable_and_adds_points_to_the_ranking(services):
+    daily, weekend, _, clock = services
+    with pytest.raises(WeekendError, match="samedi à 14 h"):
+        await weekend.open(10)
+    clock[0] += timedelta(seconds=1)
+    first = await weekend.open(10)
+    other = await weekend.open(20)
+    assert first == other and first.week == WEEK
+    assert (first.rules.plurals, first.rules.feminine, first.rules.proper, first.rules.conjugated) == (True, False, True, False)
+    assert first.rules.length == 3 and first.rules.game.max_attempts == 4
+    assert first.solution is None
+
+    pending = await weekend.play(20, other.week, "MUR", seen=0)
+    assert await weekend.open(20) == pending
+    with pytest.raises(WeekendError, match="grille a changé"):
+        await weekend.play(20, other.week, "AGE", seen=0)
+    won = await weekend.play(10, first.week, "age", seen=0)
+    assert (won.status, won.score, won.solution) == (GameStatus.WON, 3, "ÂGE")
+
+    board = await daily.open(10)
+    await daily.play(10, "POMME", day=board.day, attempts_seen=0)
+    results = ResultsService(daily, clock=lambda: clock[0])
+    ranking = await results.weekly_ranking()
+    assert [(entry.player_id, entry.total, entry.weekend_score) for entry in ranking.entries] == [(10, 10, 3)]
+
+    clock[0] = first.closes_at
+    with pytest.raises(WeekendError, match="terminé"):
+        await weekend.play(20, other.week, "AGE", seen=1)
+    final = await results.weekly_ranking(WEEK)
+    assert final.closed
+    assert [(entry.player_id, entry.total) for entry in final.entries] == [(10, 10), (20, 0)]
+    past = await weekend.open(20, previous=True)
+    assert (past.status, past.score, past.solution) == (GameStatus.EXPIRED, 0, "ÂGE")
+
+
+@pytest.mark.asyncio
+async def test_long_rare_weekend_challenge_gets_a_larger_budget(services, monkeypatch):
+    _, weekend, _, clock = services
+    monkeypatch.setattr("motus.weekend.choice", lambda items: items[-1])
+    clock[0] += timedelta(seconds=1)
+    board = await weekend.open(10)
+    assert (board.rules.length, board.rules.difficulty, board.rules.game.max_attempts) == (14, 2, 9)
+    board = await weekend.play(10, board.week, "extraordinaire", seen=0)
+    assert (board.status, board.score) == (GameStatus.WON, 18)
+
+
+@pytest.mark.asyncio
+async def test_summary_is_released_monday_at_eight_and_sent_privately_once(services):
+    daily, weekend, summaries, clock = services
+    await summaries.set_subscription(10, True)
+    clock[0] += timedelta(seconds=1)
+    board = await weekend.open(10)
+    await weekend.play(10, board.week, "MUR", seen=0)
+    await weekend.play(10, board.week, "AGE", seen=1)
+    day = await daily.open(20)
+    await daily.play(20, "POMME", day=day.day, attempts_seen=0)
+
+    client = Mock(spec=discord.Client)
+    member = Mock(spec=discord.User)
+    client.get_user.return_value = None
+    client.fetch_user.return_value = member
+    clock[0] = summary_release(WEEK) - timedelta(seconds=1)
+    assert clock[0] == datetime(2026, 12, 7, 6, 59, 59, tzinfo=UTC)
+    assert summaries.latest_week() == WEEK - timedelta(days=7)
+    await send_weekly_summaries(client, summaries, clock[0])
+    member.send.assert_not_awaited()
+
+    clock[0] += timedelta(seconds=1)
+    summary = await summaries.get(10)
+    assert summary.week == WEEK
+    assert summary.daily == ModeSummary(0, 0, 0, None)
+    assert summary.weekend == ModeSummary(1, 1, 2, 2)
+    assert summary.previous_weekend == ModeSummary(0, 0, 0, None)
+    await send_weekly_summaries(client, summaries, clock[0])
+    await send_weekly_summaries(client, WeeklySummaryService(daily.database, clock=lambda: clock[0]), clock[0])
+    client.fetch_user.assert_awaited_once_with(10)
+    member.send.assert_awaited_once()
+    embed = member.send.await_args.kwargs["embed"]
+    assert embed.description == "Du **lundi 30/11/2026** au **dimanche 06/12/2026**"
+    assert embed.footer.text == "Total hebdomadaire · 2 points"
+
+
+@pytest.mark.asyncio
+async def test_weekend_announcement_is_public_once_and_command_replies_privately(services):
+    daily, weekend, _, clock = services
+    async with daily.database.transaction() as connection:
+        await connection.execute("INSERT INTO motus_panels (guild_id,channel_id,message_id) VALUES ('1','2','3')")
+    client = Mock(spec=discord.Client)
+    channel = Mock(spec=discord.PartialMessageable)
+    client.get_partial_messageable.return_value = channel
+    await announce_weekend(client, daily.database, weekend)
+    channel.send.assert_not_awaited()
+
+    clock[0] += timedelta(seconds=1)
+    await announce_weekend(client, daily.database, weekend)
+    await announce_weekend(client, daily.database, weekend)
+    channel.send.assert_awaited_once()
+    view = channel.send.await_args.kwargs["view"]
+    assert view.is_persistent() and view.children[0].custom_id == "motus:weekend:2026-11-30"
+
+    interaction = Mock(spec=discord.Interaction)
+    interaction.user = discord.Object(id=10)
+    interaction.response = Mock(spec=discord.InteractionResponse)
+    await weekend_command(weekend).callback(interaction)
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    interaction.edit_original_response.assert_awaited_once()

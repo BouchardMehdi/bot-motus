@@ -9,10 +9,11 @@ from sqlite3 import Row
 
 from aiosqlite import Connection
 
-from .daily import DailyService
+from .daily import PARIS, DailyService
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon, SolutionFilters
 from .word_votes import retired_solution_keys
+from .weekend import weekend_keys
 from . import maintenance
 
 PAGE_SIZE = 7
@@ -201,6 +202,7 @@ class TrainingService:
         daily_key = await self._daily.current_solution_key(connection, now=now)
         excluded = await retired_solution_keys(connection)
         excluded.add(daily_key)
+        excluded.update(await weekend_keys(connection, now.astimezone(PARIS).date()))
         rules = options.rules
         candidates = [
             (word, key) for word in self._lexicon.solutions(rules, options.filters())
@@ -224,6 +226,8 @@ class TrainingService:
 
     async def _protected(self, connection: Connection, row: Row, now: datetime) -> bool:
         key = normalize_word(row["solution_key"], ignore_accents=True)
+        if key in await weekend_keys(connection, now.astimezone(PARIS).date()):
+            return True
         if len(key) != DAILY_RULES.word_length:
             return False
         return key == await self._daily.current_solution_key(connection, now=now)

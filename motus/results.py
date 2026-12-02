@@ -1,17 +1,18 @@
 """Résultats du mot du jour et historique personnel."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
-from itertools import groupby
 from sqlite3 import Row
 
 from aiosqlite import Connection
 
 from .daily import PARIS, DailyService
 from .game import DAILY_RULES, Game, GameRules, GameStatus, Tile, normalize_word
+from .weekend import week_start, weekend_keys
+from .weekly import game_points, weekly_games
 
 _PAGE_SIZE = 8
 _WEEKLY_PAGE_SIZE = 8
@@ -76,7 +77,12 @@ class DailyRanking:
 class WeeklyPlayer:
     player_id: int
     rank: int
-    daily_positions: tuple[int | None, ...]
+    daily_scores: tuple[int | None, ...]
+    weekend_score: int = 0
+
+    @property
+    def total(self) -> int:
+        return sum(score or 0 for score in self.daily_scores) + self.weekend_score
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,10 +94,6 @@ class WeeklyRankingPage:
     closed: bool = False
     first_player_id: int | None = None
     last_player_id: int | None = None
-
-
-def week_start(day: date) -> date:
-    return day - timedelta(days=day.weekday())
 
 
 class ResultsService:
@@ -171,47 +173,31 @@ class ResultsService:
         closed = today >= next_monday
         end = min(next_monday, today + timedelta(days=1))
         async with self._database.connect() as connection:
-            rows = await connection.execute_fetchall(
-                """SELECT puzzle.day, game.user_id, game.started_at, game.finished_at,
-                    (SELECT COUNT(*) FROM daily_attempts WHERE day_id = game.day_id AND user_id = game.user_id) AS attempts
-                FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
-                WHERE puzzle.day >= ? AND puzzle.day < ? AND game.status = 'won'
-                ORDER BY puzzle.day""",
-                (monday.isoformat(), end.isoformat()),
-            )
-
-        # Tous les joueurs partent de la somme des dernières places. Chaque victoire remplace une de ces places.
-        last_places = 0
-        improvements: Counter[int] = Counter()
-        positions_by_player: dict[int, dict[str, int]] = defaultdict(dict)
-        for day_key, games in groupby(rows, key=lambda row: row["day"]):
-            ranks = list(_daily_ranks(games))
-            last = ranks[-1].rank
-            last_places += last
-            for entry in ranks:
-                improvements[entry.player_id] += last - entry.rank
-                positions_by_player[entry.player_id][day_key] = entry.rank
-
-        totals = sorted((last_places - improvement, player_id) for player_id, improvement in improvements.items())
+            rows = await weekly_games(connection, monday, today)
         day_keys = [(monday + timedelta(days=index)).isoformat() for index in range((end - monday).days)]
+        scores: dict[int, dict[str | None, int]] = defaultdict(dict)
+        for row in rows:
+            scores[int(row["user_id"])][row["day"]] = game_points(row)
+        players = [WeeklyPlayer(player, 0, tuple(values.get(day) for day in day_keys), values.get(None, 0))
+                   for player, values in scores.items()]
+        players.sort(key=lambda entry: (-entry.total, entry.player_id))
         offset = page * _WEEKLY_PAGE_SIZE
         entries = []
         previous_total = None
         rank = 0
-        for position, (total, player_id) in enumerate(totals[:offset + _WEEKLY_PAGE_SIZE], 1):
-            if total != previous_total:
+        for position, entry in enumerate(players[:offset + _WEEKLY_PAGE_SIZE], 1):
+            if entry.total != previous_total:
                 rank = position
-                previous_total = total
+                previous_total = entry.total
             if position > offset:
-                daily_positions = tuple(positions_by_player[player_id].get(day_key) for day_key in day_keys)
-                entries.append(WeeklyPlayer(player_id, rank, daily_positions))
+                entries.append(replace(entry, rank=rank))
         first = last = None
-        if closed and page == 0 and totals:
-            if len(totals) == 1 or totals[0][0] != totals[1][0]:
-                first = totals[0][1]
-            if len(totals) > 1 and totals[-1][0] != totals[-2][0]:
-                last = totals[-1][1]
-        return WeeklyRankingPage(monday, page, tuple(entries), len(totals) > offset + _WEEKLY_PAGE_SIZE,
+        if closed and page == 0 and players:
+            if len(players) == 1 or players[0].total != players[1].total:
+                first = players[0].player_id
+            if len(players) > 1 and players[-1].total != players[-2].total:
+                last = players[-1].player_id
+        return WeeklyRankingPage(monday, page, tuple(entries), len(players) > offset + _WEEKLY_PAGE_SIZE,
                                  closed, first, last)
 
     async def results(self, day: date | None = None, *, page: int = 0) -> ResultsPage:
@@ -290,7 +276,9 @@ class ResultsService:
     async def _historical_grid(self, connection: Connection, rows: list[Row], now: datetime) -> ResultGrid:
         # Réserve le mot avant de révéler une ancienne solution, même avant la première partie du jour.
         current_key = await self._daily.current_solution_key(connection, now=now)
-        protected = normalize_word(rows[0]["solution_key"], ignore_accents=True) == current_key
+        keys = await weekend_keys(connection, now.astimezone(PARIS).date())
+        keys.add(current_key)
+        protected = normalize_word(rows[0]["solution_key"], ignore_accents=True) in keys
         return replace(self._grid(rows, reveal_words=not protected), protected=protected)
 
     @staticmethod

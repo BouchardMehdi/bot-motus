@@ -22,23 +22,18 @@ _UNRANKED = "—"
 _UPCOMING = "…"
 
 
-def _position_label(position: int | None) -> str:
-    if position is None:
-        return _UNRANKED
-    return "1er" if position == 1 else f"{position}e"
-
-
 def weekly_embed(page: WeeklyRankingPage) -> discord.Embed:
     sunday = page.monday + timedelta(days=6)
     lines = []
     for entry in page.entries:
-        labels = [_position_label(position) for position in entry.daily_positions]
+        labels = [str(score) if score is not None else _UNRANKED for score in entry.daily_scores]
         labels.extend([_UPCOMING] * (len(_WEEKDAYS) - len(labels)))
         cells = [f"{day}\u00a0`{label}`" for day, label in zip(_WEEKDAYS, labels, strict=True)]
         first_row = " · ".join(cells[:4])
         second_row = " · ".join(cells[4:])
         rank = _MEDALS.get(entry.rank, f"**{entry.rank}e**")
-        lines.append(f"{rank} <@{entry.player_id}>\n{first_row}\n{second_row}")
+        lines.append(f"{rank} <@{entry.player_id}> · **{entry.total} pts** · Défi **+{entry.weekend_score}**\n"
+                     f"{first_row}\n{second_row}")
     description = f"**Du {page.monday:%d/%m/%Y} au {sunday:%d/%m/%Y}**\n\n"
     description += "\n\n".join(lines) or "Aucun joueur classé cette semaine."
     if page.closed and (notes := closing_lines(WEEKLY_PHRASES, page.first_player_id, page.last_player_id)):
@@ -51,9 +46,9 @@ def weekly_embed(page: WeeklyRankingPage) -> discord.Embed:
     footer = []
     if page.index or page.has_next:
         footer.append(f"Page {page.index + 1}")
-    if any(None in entry.daily_positions for entry in page.entries):
-        footer.append(f"{_UNRANKED} Pas classé")
-    if page.entries and len(page.entries[0].daily_positions) < len(_WEEKDAYS):
+    if any(None in entry.daily_scores for entry in page.entries):
+        footer.append(f"{_UNRANKED} Pas de résultat")
+    if page.entries and len(page.entries[0].daily_scores) < len(_WEEKDAYS):
         footer.append(f"{_UPCOMING} À venir")
     if footer:
         embed.set_footer(text=" · ".join(footer))
@@ -113,7 +108,7 @@ async def show_weekly_ranking(interaction: discord.Interaction, service: Results
 
 
 def weekly_ranking_command(service: ResultsService) -> app_commands.Command:
-    @app_commands.command(name="classement_hebdo", description="Affiche le classement hebdomadaire du mot du jour dans le salon.")
+    @app_commands.command(name="classement_hebdo", description="Affiche le classement par points du quotidien et du défi du week-end.")
     @app_commands.guild_only()
     @app_commands.describe(jour="Un jour de la semaine à consulter, au format JJ/MM/AAAA. Par défaut, cette semaine.")
     async def classement_hebdo(interaction: discord.Interaction, jour: str | None = None) -> None:

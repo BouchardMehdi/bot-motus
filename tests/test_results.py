@@ -102,7 +102,7 @@ async def test_daily_ranking_with_no_winners(services):
 
 
 @pytest.mark.asyncio
-async def test_weekly_ranking_sums_daily_ranks_with_last_place_for_missing_days(services):
+async def test_weekly_ranking_sums_daily_points(services):
     daily, results, clock = services
     clock[0] = datetime(2026, 11, 23, 12, tzinfo=UTC)
     await play(daily, 101, "POMME")
@@ -117,17 +117,18 @@ async def test_weekly_ranking_sums_daily_ranks_with_last_place_for_missing_days(
 
     ranking = await results.weekly_ranking()
     assert ranking.monday == date(2026, 11, 23)
-    assert [(entry.player_id, entry.rank, entry.daily_positions) for entry in ranking.entries] == [
-        (101, 1, (1, None, None)), (202, 1, (2, 1, None)), (303, 3, (3, None, None)), (404, 3, (None, 2, None)),
+    assert [(entry.player_id, entry.rank, entry.daily_scores) for entry in ranking.entries] == [
+        (202, 1, (6, 7, None)), (101, 2, (7, 0, None)), (404, 3, (None, 6, None)),
+        (303, 4, (5, None, None)), (505, 5, (None, None, 0)),
     ]
 
     clock[0] = datetime(2026, 11, 30, 0, tzinfo=UTC)
     await play(daily, 505, "POMME")
     assert [entry.player_id for entry in (await results.weekly_ranking()).entries] == [505]
     previous = await results.weekly_ranking(date(2026, 11, 29))
-    assert previous.closed and previous.first_player_id is None and previous.last_player_id is None
-    assert [(entry.player_id, entry.rank, entry.daily_positions) for entry in previous.entries] == [
-        (entry.player_id, entry.rank, entry.daily_positions + (None,) * 4) for entry in ranking.entries
+    assert previous.closed and (previous.first_player_id, previous.last_player_id) == (202, 505)
+    assert [(entry.player_id, entry.rank, entry.daily_scores) for entry in previous.entries] == [
+        (entry.player_id, entry.rank, entry.daily_scores + (None,) * 4) for entry in ranking.entries
     ]
     with pytest.raises(ResultsError, match="pas encore commencé"):
         await results.weekly_ranking(date(2026, 12, 7))
@@ -150,9 +151,9 @@ async def test_closed_rankings_find_last_player_beyond_the_first_page(services):
     weekly_final = await results.weekly_ranking(board.day)
     assert daily_final.entries[-1].player_id == 9
     assert weekly_final.has_next and weekly_final.entries[-1].player_id != 9
-    for final in (daily_final, weekly_final):
-        assert final.closed
-        assert (final.first_player_id, final.last_player_id) == (1, 9)
+    assert daily_final.closed and (daily_final.first_player_id, daily_final.last_player_id) == (1, 9)
+    assert weekly_final.closed and weekly_final.first_player_id is None and weekly_final.last_player_id is None
+    assert all(entry.rank == 1 for entry in weekly_final.entries)
 
 
 @pytest.mark.asyncio
