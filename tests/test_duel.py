@@ -2,13 +2,11 @@ import asyncio
 import json
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 
 import motus.database as database_module
-from motus import maintenance
 from motus.daily import DailyService
 from motus.database import Database
 from motus.duel import DuelError, DuelOptions, DuelService, DuelStatus
@@ -64,6 +62,55 @@ async def test_lobby_permissions_capacity_and_concurrent_membership(services):
 
 
 @pytest.mark.asyncio
+async def test_rematch_copies_settings_and_requires_each_original_player_to_confirm(services):
+    _, daily, _, clock = services
+    lexicon = Lexicon([noun(word) for word in ("pêche", "pomme", "route")])
+    duels = DuelService(daily, lexicon, clock=lambda: clock[0])
+    lobby = await duels.create(1, 10, 100)
+    options = DuelOptions(TrainingOptions(GameRules(5, None, ignore_accents=False)), minutes=8, capacity=3)
+    await duels.configure(1, lobby.number, 100, options, revision=lobby.revision)
+    for member in (200, 300):
+        await duels.join(1, lobby.number, member)
+    with pytest.raises(DuelError, match="après la fin"):
+        await duels.rematch(1, lobby.number, 100)
+    await duels.start(1, lobby.number, 100)
+    for member in (100, 200, 300):
+        await duels.abandon(1, lobby.number, member)
+    finished = await duels.panel(1, lobby.number)
+
+    with pytest.raises(DuelError, match="participants"):
+        await duels.rematch(1, lobby.number, 400)
+    first, duplicate = await asyncio.gather(*(duels.rematch(1, lobby.number, 200) for _ in range(2)))
+    assert first.number == duplicate.number != lobby.number
+    assert (first.rematch_of, first.owner_id, first.channel_id, first.options) == (lobby.number, 200, 10, options)
+    assert [player.user_id for player in first.players] == [200]
+    with pytest.raises(DuelError, match="deux joueurs"):
+        await duels.start(1, first.number, 200)
+
+    joined = await duels.rematch(1, lobby.number, 300)
+    assert joined.number == first.number and joined.message_id is None
+    await duels.attach_message(1, first.number, 200, 10, 456)
+    await duels.attach_message(1, first.number, 200, 10, 456)
+    restarted = DuelService(daily, lexicon, clock=lambda: clock[0])
+    assert not await restarted.available_in(1, 10, 400)
+    with pytest.raises(DuelError, match="participants"):
+        await restarted.join(1, first.number, 400)
+    joined = await restarted.rematch(1, lobby.number, 300)
+    assert joined.number == first.number
+    assert {player.user_id for player in joined.players} == {200, 300}
+    with pytest.raises(DuelError, match="réglages du duel précédent"):
+        await restarted.configure(1, first.number, 200, DuelOptions(), revision=joined.revision)
+    await restarted.start(1, first.number, 200)
+    with pytest.raises(DuelError, match="fermé"):
+        await restarted.rematch(1, lobby.number, 100)
+    for member in (200, 300):
+        await restarted.abandon(1, first.number, member)
+    final = await restarted.panel(1, first.number)
+    assert final.solution not in (None, "pêche", finished.solution)
+    assert final.options == options
+
+
+@pytest.mark.asyncio
 async def test_unlimited_duel_ranks_attempts_then_time_and_releases_grids(services):
     duels, _, _, clock = services
     lobby = await duels.create(1, 10, 100)
@@ -100,6 +147,7 @@ async def test_unlimited_duel_ranks_attempts_then_time_and_releases_grids(servic
     assert final.solution == "pomme"
     assert not final.time_elapsed
     assert [(player.user_id, player.rank) for player in final.players] == [(300, 1), (200, 2), (100, 3)]
+    await duels.set_grid_sharing(1, lobby.number, 100, 0)
     assert (await duels.grid(1, lobby.number, 200, target=100)).attempts[-1].word == "POMME"
     stats = await duels.stats(300)
     assert (stats.wins, stats.losses, stats.podiums) == (1, 0, 1)
@@ -192,7 +240,41 @@ async def test_duel_never_releases_a_solution_that_becomes_the_daily_word(servic
     clock[0] += timedelta(days=1)
     assert await duels.pending_panels() == [(1, lobby.number)]
     assert (await duels.panel(1, lobby.number)).solution == "pomme"
+    await duels.set_grid_sharing(1, lobby.number, 100, 0)
     assert (await duels.grid(1, lobby.number, 200, target=100)).attempts[0].word == "TABLE"
+
+
+@pytest.mark.asyncio
+async def test_grid_sharing_enforces_privacy_and_masks_chronological_attempts_across_pages(services):
+    duels, daily, lexicon, clock = services
+    lobby = await duels.create(1, 10, 100)
+    await duels.configure(1, lobby.number, 100, DuelOptions(TrainingOptions(GameRules(5, None))), revision=lobby.revision)
+    await duels.join(1, lobby.number, 200)
+    await duels.start(1, lobby.number, 100)
+    with pytest.raises(DuelError, match="ne participe pas"):
+        await duels.set_grid_sharing(1, lobby.number, 300, 0)
+    for seen in range(8):
+        await duels.play(1, lobby.number, 100, "TABLE", seen=seen)
+    await duels.play(1, lobby.number, 100, "POMME", seen=8)
+    await duels.abandon(1, lobby.number, 200)
+
+    with pytest.raises(DuelError, match="grille privée"):
+        await duels.grid(1, lobby.number, 200, target=100)
+    assert (await duels.grid(1, lobby.number, 100, page=1, target=100)).attempts[0].word == "TABLE"
+
+    await duels.set_grid_sharing(1, lobby.number, 100, 3)
+    restarted = DuelService(daily, lexicon, clock=lambda: clock[0])
+    older = await restarted.grid(1, lobby.number, 200, page=1, target=100)
+    recent = await restarted.grid(1, lobby.number, 200, target=100)
+    assert older.attempts == (None, None)
+    assert recent.attempts[0] is None and recent.attempts[-1].word == "POMME"
+    assert recent.keyboard is None and older.keyboard is None
+
+    await restarted.set_grid_sharing(1, lobby.number, 100, 0)
+    assert (await duels.grid(1, lobby.number, 200, page=1, target=100)).attempts[0].word == "TABLE"
+    await restarted.set_grid_sharing(1, lobby.number, 100, None)
+    with pytest.raises(DuelError, match="grille privée"):
+        await duels.grid(1, lobby.number, 200, page=1, target=100)
 
 
 @pytest.mark.asyncio
@@ -303,29 +385,30 @@ async def test_migration_removes_legacy_dm_delivery_and_preserves_active_grids(t
     duels = DuelService(daily, lexicon, clock=lambda: now)
     with monkeypatch.context() as patch:
         patch.setattr(database_module, "MIGRATIONS_PATH", original)
-        patch.setattr(maintenance, "is_active", AsyncMock(return_value=False))
         await database.initialize()
-        lobby = await duels.create(1, 10, 100)
-        await duels.join(1, lobby.number, 200)
+        legacy_options = asdict(DuelOptions())
+        del legacy_options["words"]["rules"]["expand_ligatures"]
         async with database.transaction() as connection:
             await connection.execute(
-                """UPDATE duels SET status = 'running', solution = 'pomme', solution_key = 'POMME',
-                    started_at = ?, options = json_remove(options, '$.words.rules.expand_ligatures') WHERE id = ?""",
-                (now.isoformat(), lobby.number),
+                """INSERT INTO duels
+                (id, guild_id, channel_id, owner_id, status, solution, solution_key, started_at, expires_at, options)
+                VALUES (1, '1', '10', '100', 'running', 'pomme', 'POMME', ?, ?, ?)""",
+                (now.isoformat(), (now + timedelta(minutes=5)).isoformat(), json.dumps(legacy_options)),
             )
             await connection.execute(
-                "UPDATE duel_players SET grid_delivery = 'pending', attempt_count = 1 WHERE duel_id = ? AND user_id = '200'",
-                (lobby.number,),
+                """INSERT INTO duel_players (duel_id, user_id, grid_delivery, attempt_count)
+                VALUES (1, '100', 'pending', 0), (1, '200', 'pending', 1)""",
             )
             await connection.execute(
                 """INSERT INTO duel_attempts (duel_id, user_id, ordinal, word, tiles, submitted_at)
-                VALUES (?, '200', 1, 'TABLE', 'absent,absent,absent,absent,correct', ?)""",
-                (lobby.number, now.isoformat()),
+                VALUES (1, '200', 1, 'TABLE', 'absent,absent,absent,absent,correct', ?)""",
+                (now.isoformat(),),
             )
 
     await database.initialize()
-    grid = await duels.grid(1, lobby.number, 200)
+    grid = await duels.grid(1, 1, 200)
     assert grid.attempts[0].word == "TABLE"
+    assert grid.player.share_hidden_attempts == 0
     assert not grid.words.rules.expand_ligatures
     async with database.connect() as connection:
         columns = await connection.execute_fetchall("PRAGMA table_info(duel_players)")

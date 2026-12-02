@@ -52,8 +52,8 @@ class GameView(discord.ui.LayoutView):
 
 
 def grid_text(
-    rows: tuple[tuple[Tile, ...], ...], *, columns: int, row_count: int,
-    words: tuple[str, ...] | None = None, first: int | None = None, active: bool = False,
+    rows: tuple[tuple[Tile, ...] | None, ...], *, columns: int, row_count: int,
+    words: tuple[str | None, ...] | None = None, first: int | None = None, active: bool = False,
     emojis: GridTiles | None = None,
 ) -> str | tuple[str, ...]:
     """Une suite d’emojis par rangée, avec un rendu texte si un emoji manque."""
@@ -67,11 +67,15 @@ def grid_text(
     first = first if first is not None else 1
     for index in range(row_count):
         if index < len(rows):
-            colors = (_TILES[tile] for tile in rows[index])
-            if words is None:
+            row = rows[index]
+            word = words[index] if words is not None else None
+            if row is None:
+                cells = ["⬛"] * columns
+            elif word is None:
+                colors = (_TILES[tile] for tile in row)
                 cells = list(colors)
             else:
-                cells = [f"`{color} {letter}`" for color, letter in zip(colors, words[index], strict=True)]
+                cells = [f"`{_TILES[tile]} {letter}`" for tile, letter in zip(row, word, strict=True)]
         elif words is None:
             cells = ["⬛"] * columns
         else:
@@ -87,25 +91,29 @@ def grid_text(
 
 
 def attempt_text(
-    attempts: tuple[Attempt, ...], rules: GameRules, *, row_count: int, first: int | None = None, active: bool,
+    attempts: tuple[Attempt | None, ...], rules: GameRules, *, row_count: int, first: int | None = None, active: bool,
     emojis: GridTiles | None = None,
 ) -> str | tuple[str, ...]:
     return grid_text(
-        tuple(attempt.tiles for attempt in attempts), columns=rules.word_length, row_count=row_count,
-        words=tuple(attempt.word for attempt in attempts), first=first, active=active, emojis=emojis,
+        tuple(attempt.tiles if attempt is not None else None for attempt in attempts),
+        columns=rules.word_length, row_count=row_count,
+        words=tuple(attempt.word if attempt is not None else None for attempt in attempts),
+        first=first, active=active, emojis=emojis,
     )
 
 
 def _emoji_rows(
-    emojis: GridTiles, rows: tuple[tuple[Tile, ...], ...], words: tuple[str, ...] | None,
+    emojis: GridTiles, rows: tuple[tuple[Tile, ...] | None, ...], words: tuple[str | None, ...] | None,
     columns: int, row_count: int, active: bool,
 ) -> tuple[str, ...] | None:
     blank = emojis.get("open" if active else "spare")
     lines = []
     for index in range(row_count):
-        if index < len(rows):
-            letters = ("",) * columns if words is None else words[index]
-            cells = [emojis.get(STATES[tile], letter) for tile, letter in zip(rows[index], letters, strict=True)]
+        row = rows[index] if index < len(rows) else None
+        if row is not None:
+            word = words[index] if words is not None else None
+            letters = ("",) * columns if word is None else word
+            cells = [emojis.get(STATES[tile], letter) for tile, letter in zip(row, letters, strict=True)]
         else:
             cells = [blank] * columns
         if any(cell is None for cell in cells):

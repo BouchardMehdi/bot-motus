@@ -29,7 +29,7 @@ _PLAYER = {
 }
 _BUTTONS = {
     "join": "Rejoindre", "leave": "Quitter", "config": "Configurer", "start": "Lancer la partie",
-    "cancel": "Annuler", "play": "Ouvrir ma grille", "results": "Voir les grilles",
+    "cancel": "Annuler", "play": "Ouvrir ma grille", "results": "Voir les grilles", "rematch": "Revanche",
 }
 _ACK = {
     "join": "Tu es inscrit. Ta grille apparaîtra ici au lancement du duel.", "leave": "Tu as quitté le salon.",
@@ -41,6 +41,8 @@ def panel_embed(panel: DuelPanel) -> discord.Embed:
     text = [f"**{_STATE[panel.status]}** · Créateur <@{panel.owner_id}>"]
     if panel.status is DuelStatus.WAITING:
         text.append(f"{len(panel.players)}/{panel.options.capacity} joueurs · Expire {discord.utils.format_dt(panel.expires_at, 'R')}")
+        if panel.rematch_of is not None:
+            text.append(f"Revanche du duel #{panel.rematch_of} · Les anciens participants peuvent confirmer leur place.")
         text.append("En rejoignant, ta grille s’affichera ici au lancement, visible uniquement par toi.")
     if panel.status is DuelStatus.RUNNING:
         text.append(f"Fin {discord.utils.format_dt(panel.expires_at, 'R')}")
@@ -92,7 +94,7 @@ def options_text(options: DuelOptions) -> str:
 
 class DuelButton(
     discord.ui.DynamicItem[discord.ui.Button],
-    template=r"motus:duel:(?P<number>[0-9]{1,18}):(?P<action>join|leave|config|start|cancel|play|results)",
+    template=r"motus:duel:(?P<number>[0-9]{1,18}):(?P<action>join|leave|config|start|cancel|play|results|rematch)",
 ):
     def __init__(self, number: int, action: str) -> None:
         self.number = number
@@ -111,13 +113,18 @@ class DuelButton(
 def panel_view(panel: DuelPanel) -> discord.ui.View | None:
     actions = {
         DuelStatus.WAITING: ("join", "leave", "config", "start", "cancel"),
-        DuelStatus.RUNNING: ("play",), DuelStatus.FINISHED: ("results",),
+        DuelStatus.RUNNING: ("play",), DuelStatus.FINISHED: ("results", "rematch"),
     }.get(panel.status, ())
     if not actions:
         return None
     view = discord.ui.View(timeout=None)
     for action in actions:
-        view.add_item(DuelButton(panel.number, action))
+        if action == "config" and panel.rematch_of is not None:
+            continue
+        button = DuelButton(panel.number, action)
+        if action == "join" and panel.rematch_of is not None:
+            button.item.label = "Confirmer ma place"
+        view.add_item(button)
     return view
 
 
@@ -240,7 +247,7 @@ class DuelDiscord:
             panel = await self.service.panel(interaction.guild_id, number)
             message = interaction.message
             bot_user = self.client.user
-            result_card = action == "results" and message is not None and (
+            result_card = action in {"results", "rematch"} and message is not None and message.id != panel.message_id and (
                 (bot_user is not None and message.author.id == bot_user.id)
                 or (interaction.application_id is not None and message.webhook_id == interaction.application_id)
             )
@@ -262,6 +269,9 @@ class DuelDiscord:
             if action == "results":
                 await self.show_results(interaction, panel)
                 return
+            if action == "rematch":
+                await self.confirm_rematch(interaction, panel)
+                return
             method = {"join": self.service.join, "leave": self.service.leave, "cancel": self.service.cancel}[action]
             await method(panel.guild_id, number, interaction.user.id)
             key = (number, interaction.user.id)
@@ -276,6 +286,17 @@ class DuelDiscord:
             logger.exception("Erreur SQLite lors d’une action du duel.")
             await _reply_error(interaction, _DATABASE_ERROR)
 
+    async def confirm_rematch(self, interaction: discord.Interaction, original: DuelPanel) -> None:
+        panel = await self.service.rematch(original.guild_id, original.number, interaction.user.id)
+        if panel.message_id is None and panel.owner_id == interaction.user.id:
+            try:
+                await self.send_panel(interaction, panel)
+            except discord.HTTPException:
+                raise DuelError("Motus n’a pas pu publier la revanche. Vérifie ses permissions dans le salon.") from None
+        await interaction.edit_original_response(content=f"Ta place est confirmée pour la revanche #{panel.number}.")
+        if panel.owner_id != interaction.user.id:
+            self._waiting_grids[panel.number, interaction.user.id] = interaction
+
     async def send_panel(self, interaction: discord.Interaction, panel: DuelPanel) -> None:
         channel = interaction.channel
         if not isinstance(channel, discord.abc.Messageable):
@@ -289,7 +310,10 @@ class DuelDiscord:
             else:
                 raise DuelError("Le message du duel est toujours disponible dans son salon.")
 
-        message = await channel.send(embed=panel_embed(panel), view=panel_view(panel), allowed_mentions=discord.AllowedMentions.none())
+        message = await channel.send(
+            embed=panel_embed(panel), view=panel_view(panel), allowed_mentions=discord.AllowedMentions.none(),
+            nonce=f"dr:{panel.number}" if panel.rematch_of is not None else None,
+        )
         try:
             await self.service.attach_message(panel.guild_id, panel.number, interaction.user.id, channel.id, message.id)
         except (DuelError, OperationalError):
@@ -428,10 +452,17 @@ class DuelGridView(GameView):
         self.older.disabled = grid.page >= grid.last_page
         self.newer.disabled = grid.page == 0
         if self.guess.disabled:
+            self.actions.remove_item(self.guess)
+            self.actions.remove_item(self.abandon)
+        if target is not None and target != owner:
+            self.actions.remove_item(self.sharing)
+        if not self.actions.children:
             self.remove_item(self.actions)
         if not grid.last_page:
             self.remove_item(self.navigation)
-        self.add_card(grid_card(grid, active=not self.guess.disabled, emojis=emojis))
+        self.add_card(grid_card(
+            grid, active=not self.guess.disabled, emojis=emojis, show_sharing=target in (None, owner),
+        ))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await check_owner(interaction, self.owner)
@@ -458,6 +489,10 @@ class DuelGridView(GameView):
             return await self.service.grid(self.grid.guild_id, self.grid.number, interaction.user.id)
 
         await self.update(interaction, abandon_and_refresh)
+
+    @actions.button(label="Partage de ma grille")
+    async def sharing(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(DuelSharingModal(self))
 
     async def _page(self, interaction: discord.Interaction, page: int) -> None:
         await self.update(interaction, lambda: self.service.grid(
@@ -496,8 +531,52 @@ class DuelGuessModal(discord.ui.Modal):
         ))
 
 
+class DuelSharingModal(discord.ui.Modal):
+    def __init__(self, view: DuelGridView) -> None:
+        super().__init__(title="Partage de ma grille", timeout=900)
+        self.duel_view = view
+        hidden = view.grid.player.share_hidden_attempts
+        current = "private" if hidden is None else "partial" if hidden else "full"
+        self.mode = discord.ui.Select(options=[
+            discord.SelectOption(label=label, value=value, default=value == current)
+            for value, label in (("private", "Grille privée"), ("partial", "Premiers essais masqués"),
+                                 ("full", "Grille complète"))
+        ])
+        self.count = discord.ui.TextInput(required=False, max_length=16, default=str(hidden) if hidden else None)
+        self.add_item(discord.ui.Label(text="Visibilité à la fin du duel", component=self.mode))
+        self.add_item(discord.ui.Label(
+            text="Nombre de premiers essais à masquer", description="Pour le mode masqué. Par défaut, 2 essais.",
+            component=self.count,
+        ))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await check_owner(interaction, self.duel_view.owner)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        mode = self.mode.values[0]
+        hidden = None
+        if mode == "full":
+            hidden = 0
+        elif mode == "partial":
+            raw = self.count.value.strip() or "2"
+            if not raw.isascii() or not raw.isdecimal() or int(raw) == 0:
+                await interaction.response.send_message("Saisis un nombre d’essais supérieur à zéro.", ephemeral=True)
+                return
+            hidden = int(raw)
+
+        view = self.duel_view
+
+        async def save_and_refresh() -> DuelGrid:
+            grid = view.grid
+            await view.service.set_grid_sharing(grid.guild_id, grid.number, interaction.user.id, hidden)
+            return await view.service.grid(grid.guild_id, grid.number, interaction.user.id, page=grid.page)
+
+        await view.update(interaction, save_and_refresh)
+
+
 def grid_card(
     grid: DuelGrid, *, active: bool, emojis: GridTiles | None = None, played_on: date | None = None,
+    show_sharing: bool = False,
 ) -> discord.ui.Container:
     rules = grid.words.rules
     count = grid.player.count
@@ -507,6 +586,12 @@ def grid_card(
         text += f"\nFin {discord.utils.format_dt(grid.expires_at, 'R')}"
     elif grid.status is DuelStatus.FINISHED and played_on is None:
         text += "\nLe duel est terminé. Les résultats sont affichés dans le salon."
+    if show_sharing:
+        hidden = grid.player.share_hidden_attempts
+        visibility = "Privée" if hidden is None else f"{hidden} premier(s) essai(s) masqué(s)" if hidden else "Complète"
+        text += f"\nPartage après le duel · **{visibility}**"
+    elif any(attempt is None for attempt in grid.attempts):
+        text += "\nLes cases sombres masquent les premiers essais à la demande du joueur."
     row_count = len(grid.attempts) if grid.page else min(PAGE_SIZE, rules.max_attempts or PAGE_SIZE)
     first = count - grid.page * PAGE_SIZE - len(grid.attempts) + 1
     title = f"Grille du duel #{grid.number}"
@@ -515,7 +600,9 @@ def grid_card(
     return game_card(
         title, text,
         grid=attempt_text(grid.attempts, rules, row_count=row_count, first=first, active=active, emojis=emojis),
-        keyboard=keyboard_text(grid.attempts, rules, grid.keyboard, emojis=emojis) if active else None,
+        keyboard=keyboard_text(
+            tuple(attempt for attempt in grid.attempts if attempt is not None), rules, grid.keyboard, emojis=emojis,
+        ) if active else None,
         won=grid.player.status is GameStatus.WON,
         footer=attempt_page_footer(grid.page, grid.last_page, first, len(grid.attempts)),
     )
@@ -526,7 +613,11 @@ class DuelResultsView(discord.ui.View):
         super().__init__(timeout=900)
         self.owner = owner
         menu = discord.ui.Select(placeholder="Afficher la grille d’un joueur", options=[
-            discord.SelectOption(label=f"Joueur au rang {player.rank}", value=str(player.user_id), description=_PLAYER[player.status])
+            discord.SelectOption(
+                label=f"Joueur au rang {player.rank}", value=str(player.user_id),
+                description="Grille privée" if player.share_hidden_attempts is None and player.user_id != owner
+                else _PLAYER[player.status],
+            )
             for player in panel.players
         ])
 

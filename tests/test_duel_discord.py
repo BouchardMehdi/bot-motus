@@ -7,8 +7,8 @@ import discord
 import pytest
 
 from motus.duel import DuelGrid, DuelOptions, DuelPanel, DuelPlayer, DuelService, DuelStatus
-from motus.duel_discord import DuelButton, DuelDiscord, _config_values, duel_commands, panel_embed, panel_view, parse_options
-from motus.game import GameStatus
+from motus.duel_discord import DuelButton, DuelDiscord, DuelGridView, _config_values, duel_commands, panel_embed, panel_view, parse_options
+from motus.game import Attempt, GameStatus, Tile
 
 NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
 
@@ -214,3 +214,70 @@ async def test_any_reader_can_open_private_details_from_the_public_result_card()
 
     reader.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     assert reader.edit_original_response.await_args.kwargs["view"].owner == 999
+
+
+@pytest.mark.asyncio
+async def test_rematch_button_publishes_once_and_confirms_other_players_privately():
+    service = Mock(spec=DuelService)
+    original = panel(DuelStatus.FINISHED)
+    rematch = replace(panel(), number=2, message_id=None, rematch_of=1)
+    service.panel.return_value = original
+    service.rematch.side_effect = [rematch, replace(rematch, message_id=2000)]
+    client = Mock(spec=discord.Client)
+    client.user = SimpleNamespace(id=555)
+    ui = DuelDiscord(client, service)
+    button = next(item for item in panel_view(original).children if item.item.label == "Revanche")
+    match = DuelButton.__discord_ui_compiled_template__.fullmatch(button.custom_id)
+    button = await DuelButton.from_custom_id(Mock(), Mock(), match)
+
+    initiator = interaction_for(111)
+    initiator.client = SimpleNamespace(duel_ui=ui)
+    initiator.channel = Mock(spec=discord.TextChannel)
+    initiator.channel.id = 100
+    initiator.channel.send.return_value = SimpleNamespace(id=2000)
+    await button.callback(initiator)
+
+    payload = initiator.channel.send.await_args.kwargs
+    assert "Revanche du duel #1" in payload["embed"].description
+    assert [item.item.label for item in payload["view"].children] == [
+        "Confirmer ma place", "Quitter", "Lancer la partie", "Annuler",
+    ]
+    assert payload["nonce"] == "dr:2"
+    service.attach_message.assert_awaited_once_with(10, 2, 111, 100, 2000)
+
+    player = interaction_for(222)
+    player.client = initiator.client
+    player.message = SimpleNamespace(id=9876, author=client.user)
+    await button.callback(player)
+    service.rematch.assert_awaited_with(10, 1, 222)
+    player.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    assert player.edit_original_response.await_args.kwargs["content"] == "Ta place est confirmée pour la revanche #2."
+    assert ui._waiting_grids[2, 222] is player
+    service.attach_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_grid_owner_can_configure_sharing_and_a_reader_sees_masked_rows():
+    service = Mock(spec=DuelService)
+    ui = DuelDiscord(Mock(spec=discord.Client), service)
+    owner = DuelPlayer(111, GameStatus.WON, 2, NOW, 1)
+    grid = DuelGrid(1, 10, owner, DuelOptions().words, DuelStatus.FINISHED, NOW, (), 0)
+    service.grid.return_value = replace(grid, player=replace(owner, share_hidden_attempts=2))
+    view = DuelGridView(ui, grid, 111, None)
+    interaction = interaction_for(111)
+
+    await view.sharing.callback(interaction)
+    modal, = interaction.response.send_modal.await_args.args
+    modal.mode._values = ["partial"]
+    await modal.on_submit(interaction)
+    service.set_grid_sharing.assert_awaited_once_with(10, 1, 111, 2)
+    assert "2 premier(s)" in interaction.edit_original_response.await_args.kwargs["view"].children[0].children[0].content
+
+    shared = replace(grid, attempts=(None, Attempt("POMME", (Tile.CORRECT,) * 5)))
+    reader = DuelGridView(ui, shared, 222, 111)
+    contents = "\n".join(
+        item.content for item in reader.children[0].children if isinstance(item, discord.ui.TextDisplay)
+    )
+    assert "⬛ ⬛ ⬛ ⬛ ⬛" in contents
+    assert "premiers essais" in contents and "🟩 P" in contents
+    assert not any(isinstance(item, discord.ui.ActionRow) for item in reader.children[0].children)

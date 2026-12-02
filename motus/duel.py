@@ -59,6 +59,7 @@ class DuelPlayer:
     rank: int | None
     best_correct: int = 0
     best_present: int = 0
+    share_hidden_attempts: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +77,7 @@ class DuelPanel:
     revision: int
     solution: str | None = None
     time_elapsed: bool = False
+    rematch_of: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +96,7 @@ class DuelGrid:
     words: TrainingOptions
     status: DuelStatus
     expires_at: datetime
-    attempts: tuple[Attempt, ...]
+    attempts: tuple[Attempt | None, ...]
     page: int
     keyboard: dict[str, Tile] | None = None
 
@@ -140,18 +142,51 @@ class DuelService:
                 raise DuelError(maintenance.MESSAGE)
             now = self._now()
             await self._expire_due(connection, now)
-            existing = await connection.execute_fetchall(
-                "SELECT id FROM duels WHERE guild_id = ? AND owner_id = ? AND status = 'waiting'", (str(guild), str(owner)),
+            return await self._create_lobby(connection, guild, channel, owner, DuelOptions(), now)
+
+    async def rematch(self, guild: int, number: int, user: int) -> DuelPanel:
+        async with self._database.transaction() as connection:
+            now = self._now()
+            await self._expire_due(connection, now)
+            original = await self._duel(connection, guild, number, now)
+            if original["status"] != DuelStatus.FINISHED:
+                raise DuelError("La revanche est disponible après la fin du duel.")
+            if not await self._is_participant(connection, number, user):
+                raise DuelError("Seuls les participants du duel peuvent jouer la revanche.")
+            pending = await connection.execute_fetchall(
+                "SELECT * FROM duels WHERE rematch_of = ? AND status IN ('waiting', 'running')", (number,),
             )
-            if existing:
-                raise DuelError(f"Tu as déjà un salon d’attente (duel #{existing[0]['id']}).")
-            row = (await connection.execute_fetchall(
-                "INSERT INTO duels (guild_id, channel_id, owner_id, status, options, expires_at) "
-                "VALUES (?, ?, ?, 'waiting', ?, ?) RETURNING *",
-                (str(guild), str(channel), str(owner), json.dumps(asdict(DuelOptions())), (now + LOBBY_TIMEOUT).isoformat()),
-            ))[0]
-            await connection.execute("INSERT INTO duel_players (duel_id, user_id) VALUES (?, ?)", (row["id"], str(owner)))
-            return await self._panel(connection, row, now)
+            if pending:
+                row = pending[0]
+                await self._join_lobby(connection, row, user, now)
+                updated, = await connection.execute_fetchall("SELECT * FROM duels WHERE id = ?", (row["id"],))
+                return await self._panel(connection, updated, now)
+            if await maintenance.is_active(connection):
+                raise DuelError(maintenance.MESSAGE)
+            options = _options(original)
+            if not await self._solutions(connection, options, now, previous=original["solution_key"]):
+                raise DuelError("Aucun autre mot n’est disponible pour une revanche avec ces réglages.")
+            return await self._create_lobby(
+                connection, guild, int(original["channel_id"]), user, options, now, rematch_of=number,
+            )
+
+    async def _create_lobby(
+        self, connection: Connection, guild: int, channel: int, owner: int, options: DuelOptions, now: datetime,
+        *, rematch_of: int | None = None,
+    ) -> DuelPanel:
+        existing = await connection.execute_fetchall(
+            "SELECT id FROM duels WHERE guild_id = ? AND owner_id = ? AND status = 'waiting'", (str(guild), str(owner)),
+        )
+        if existing:
+            raise DuelError(f"Tu as déjà un salon d’attente (duel #{existing[0]['id']}).")
+        row, = await connection.execute_fetchall(
+            """INSERT INTO duels (guild_id, channel_id, owner_id, status, options, expires_at, rematch_of)
+            VALUES (?, ?, ?, 'waiting', ?, ?, ?) RETURNING *""",
+            (str(guild), str(channel), str(owner), json.dumps(asdict(options)),
+             (now + LOBBY_TIMEOUT).isoformat(), rematch_of),
+        )
+        await connection.execute("INSERT INTO duel_players (duel_id, user_id) VALUES (?, ?)", (row["id"], str(owner)))
+        return await self._panel(connection, row, now)
 
     async def panel(self, guild: int, number: int) -> DuelPanel:
         async with self._database.transaction() as connection:
@@ -166,9 +201,15 @@ class DuelService:
                 FROM duels AS duel
                 LEFT JOIN duel_players AS player ON player.duel_id = duel.id AND player.user_id = ?
                 WHERE duel.guild_id = ? AND duel.expires_at > ? AND duel.status IN ('waiting', 'running')
-                    AND (player.user_id IS NOT NULL OR (duel.status = 'waiting' AND duel.channel_id = ? AND duel.message_id IS NOT NULL))
+                    AND (player.user_id IS NOT NULL OR (
+                        duel.status = 'waiting' AND duel.channel_id = ? AND duel.message_id IS NOT NULL
+                        AND (duel.rematch_of IS NULL OR EXISTS (
+                            SELECT 1 FROM duel_players AS previous WHERE previous.duel_id = duel.rematch_of
+                            AND previous.user_id = ?
+                        ))
+                    ))
                 ORDER BY duel.status = 'running' DESC, duel.id DESC""",
-                (str(user), str(guild), self._now().isoformat(), str(channel)),
+                (str(user), str(guild), self._now().isoformat(), str(channel), str(user)),
             )
         return tuple(DuelEntry(row["id"], int(row["channel_id"]), int(row["message_id"]) if row["message_id"] else None,
                                DuelStatus(row["status"])) for row in rows)
@@ -177,6 +218,8 @@ class DuelService:
         async with self._database.transaction() as connection:
             row = await self._duel(connection, guild, number, self._now())
             _require_owner(row, owner)
+            if row["rematch_of"] is not None and row["message_id"] == str(message):
+                return
             if row["message_id"] is not None:
                 raise DuelError("Ce duel a déjà un message de salon.")
             await connection.execute(
@@ -245,14 +288,25 @@ class DuelService:
         async with self._database.transaction() as connection:
             now = self._now()
             row = await self._duel(connection, guild, number, now)
-            _require_waiting(row)
-            players = await self._players(connection, number)
-            if any(player.user_id == user for player in players):
-                return
-            if len(players) >= _options(row).capacity:
-                raise DuelError("Le salon est complet.")
-            await connection.execute("INSERT INTO duel_players (duel_id, user_id) VALUES (?, ?)", (number, str(user)))
-            await self._touch_lobby(connection, number, now)
+            await self._join_lobby(connection, row, user, now)
+
+    @staticmethod
+    async def _is_participant(connection: Connection, number: int, user: int) -> bool:
+        return bool(await connection.execute_fetchall(
+            "SELECT 1 FROM duel_players WHERE duel_id = ? AND user_id = ?", (number, str(user)),
+        ))
+
+    async def _join_lobby(self, connection: Connection, row: Row, user: int, now: datetime) -> None:
+        _require_waiting(row)
+        if row["rematch_of"] is not None and not await self._is_participant(connection, row["rematch_of"], user):
+            raise DuelError("Seuls les participants du duel peuvent jouer la revanche.")
+        players = await self._players(connection, row["id"])
+        if any(player.user_id == user for player in players):
+            return
+        if len(players) >= _options(row).capacity:
+            raise DuelError("Le salon est complet.")
+        await connection.execute("INSERT INTO duel_players (duel_id, user_id) VALUES (?, ?)", (row["id"], str(user)))
+        await self._touch_lobby(connection, row["id"], now)
 
     async def leave(self, guild: int, number: int, user: int) -> None:
         async with self._database.transaction() as connection:
@@ -271,6 +325,8 @@ class DuelService:
             row = await self._duel(connection, guild, number, now)
             _require_waiting(row)
             _require_owner(row, user)
+            if row["rematch_of"] is not None:
+                raise DuelError("La revanche reprend les réglages du duel précédent.")
             if row["revision"] != revision:
                 raise DuelError("Le salon a changé. Rouvre le formulaire de configuration.")
             if len(await self._players(connection, number)) > options.capacity:
@@ -291,10 +347,17 @@ class DuelService:
             if len(await self._players(connection, number)) < 2:
                 raise DuelError("Il faut au moins deux joueurs pour lancer le duel.")
             options = _options(row)
-            words = replace(options.words, rules=replace(options.words.rules, expand_ligatures=True))
-            options = replace(options, words=words)
-            solutions = await self._solutions(connection, options, now)
+            previous = None
+            if row["rematch_of"] is None:
+                words = replace(options.words, rules=replace(options.words.rules, expand_ligatures=True))
+                options = replace(options, words=words)
+            else:
+                original = await self._duel(connection, guild, row["rematch_of"], now)
+                previous = original["solution_key"]
+            solutions = await self._solutions(connection, options, now, previous=previous)
             if not solutions:
+                if previous is not None:
+                    raise DuelError("Aucun autre mot n’est disponible pour une revanche avec ces réglages.")
                 raise DuelError("Aucun mot disponible avec ces réglages. Élargis les critères de sélection.")
             solution = choice(solutions)
             started = self._now()
@@ -322,7 +385,26 @@ class DuelService:
             if row["started_at"] is None:
                 raise DuelError("Ce duel n’a pas démarré.")
             player = await self._player(connection, number, user if target is None else target)
-            return await self._grid(connection, row, player, now, page=page)
+            shared = target is not None and target != user
+            if shared and player.share_hidden_attempts is None:
+                raise DuelError("Ce joueur garde sa grille privée.")
+            return await self._grid(
+                connection, row, player, now, page=page,
+                hidden_attempts=(player.share_hidden_attempts or 0) if shared else 0, shared=shared,
+            )
+
+    async def set_grid_sharing(self, guild: int, number: int, user: int, hidden_attempts: int | None) -> None:
+        if hidden_attempts is not None and not 0 <= hidden_attempts <= 2**53 - 1:
+            raise DuelError("Choisis un nombre d’essais à masquer valide.")
+        async with self._database.transaction() as connection:
+            row = await self._duel(connection, guild, number, self._now())
+            if row["status"] not in (DuelStatus.WAITING, DuelStatus.RUNNING, DuelStatus.FINISHED):
+                raise DuelError("Ce duel n’est plus disponible.")
+            await self._player(connection, number, user)
+            await connection.execute(
+                "UPDATE duel_players SET share_hidden_attempts = ? WHERE duel_id = ? AND user_id = ?",
+                (hidden_attempts, number, str(user)),
+            )
 
     async def play(
         self, guild: int, number: int, user: int, word: str, *, seen: int, submitted_at: datetime | None = None,
@@ -383,10 +465,15 @@ class DuelService:
             row = await self._duel(connection, int(row["guild_id"]), number, now)
         return row
 
-    async def _solutions(self, connection: Connection, options: DuelOptions, now: datetime) -> tuple[str, ...]:
+    async def _solutions(
+        self, connection: Connection, options: DuelOptions, now: datetime, *, previous: str | None = None,
+    ) -> tuple[str, ...]:
         daily_key = await self._daily.current_solution_key(connection, now=now)
+        excluded = {daily_key}
+        if previous is not None:
+            excluded.add(normalize_word(previous, ignore_accents=True))
         return tuple(word for word in self._lexicon.solutions(options.words.rules, options.words.filters())
-                     if normalize_word(word, ignore_accents=True) != daily_key)
+                     if normalize_word(word, ignore_accents=True) not in excluded)
 
     async def _protected(self, connection: Connection, row: Row, now: datetime) -> bool:
         if row["solution_key"] is None:
@@ -394,18 +481,28 @@ class DuelService:
         key = normalize_word(row["solution_key"], ignore_accents=True)
         return len(key) == DAILY_RULES.word_length and key == await self._daily.current_solution_key(connection, now=now)
 
-    async def _grid(self, connection: Connection, row: Row, player: DuelPlayer, now: datetime, *, page: int = 0) -> DuelGrid:
+    async def _grid(
+        self, connection: Connection, row: Row, player: DuelPlayer, now: datetime, *,
+        page: int = 0, hidden_attempts: int = 0, shared: bool = False,
+    ) -> DuelGrid:
         if await self._protected(connection, row, now):
             raise DuelGridProtected("La grille est momentanément indisponible.")
         page = max(0, min(page, (player.count - 1) // PAGE_SIZE))
         attempts = await connection.execute_fetchall(
-            "SELECT word, tiles FROM duel_attempts WHERE duel_id = ? AND user_id = ? ORDER BY ordinal DESC LIMIT ? OFFSET ?",
-            (row["id"], str(player.user_id), PAGE_SIZE, page * PAGE_SIZE),
+            """SELECT CASE WHEN ordinal > :hidden THEN word END AS word,
+                CASE WHEN ordinal > :hidden THEN tiles END AS tiles
+            FROM duel_attempts WHERE duel_id = :duel AND user_id = :user
+            ORDER BY ordinal DESC LIMIT :limit OFFSET :offset""",
+            {"hidden": hidden_attempts, "duel": row["id"], "user": str(player.user_id),
+             "limit": PAGE_SIZE, "offset": page * PAGE_SIZE},
         )
-        history = tuple(Attempt(item["word"], tuple(map(Tile, item["tiles"].split(",")))) for item in reversed(attempts))
+        history = tuple(
+            None if item["word"] is None else Attempt(item["word"], tuple(map(Tile, item["tiles"].split(","))))
+            for item in reversed(attempts)
+        )
         words = _options(row).words
         keyboard = None
-        if player.count > PAGE_SIZE:
+        if not shared and player.count > PAGE_SIZE:
             played = await connection.execute_fetchall(
                 "SELECT DISTINCT word, tiles FROM duel_attempts WHERE duel_id = ? AND user_id = ?",
                 (row["id"], str(player.user_id)),
@@ -430,6 +527,7 @@ class DuelService:
             int(row["owner_id"]), status, _options(row), players, datetime.fromisoformat(row["expires_at"]), _time(row["started_at"]),
             row["revision"], row["solution"] if reveal else None,
             status is DuelStatus.FINISHED and row["finished_at"] == row["expires_at"],
+            row["rematch_of"],
         )
 
     async def _duel(self, connection: Connection, guild: int, number: int, now: datetime) -> Row:
@@ -512,7 +610,7 @@ def _time(value: str | None) -> datetime | None:
 def _player(row: Row) -> DuelPlayer:
     return DuelPlayer(
         int(row["user_id"]), GameStatus(row["status"]), row["attempt_count"], _time(row["finished_at"]), row["rank"],
-        row["best_correct"], row["best_present"],
+        row["best_correct"], row["best_present"], row["share_hidden_attempts"],
     )
 
 
