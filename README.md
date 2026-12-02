@@ -165,6 +165,8 @@ Le profil affiche séparément les statistiques d’entraînement et celles des 
 
 Le délai et les propositions survivent au redémarrage. Les boutons du salon restent utilisables après reconnexion. Si le message du salon a été supprimé, le créateur peut le republier avec `/duel salon numero:`. Motus écarte les équivalents sans accents du mot du jour au lancement et protège les grilles si une collision survient au changement de jour.
 
+Après un duel, un participant peut cliquer sur **Revanche** pour ouvrir un salon d’attente dans le même canal. Ce premier clic confirme sa place. Les autres anciens participants cliquent sur **Confirmer ma place** dans le nouveau salon ou sur **Revanche** dans les résultats. Le créateur peut lancer la partie à partir de deux confirmations. Motus reprend les réglages du duel précédent et tire un autre mot.
+
 Dans `/profil`, la victoire en duel est réservée au premier joueur classé qui a trouvé le mot. Les temps moyen et record portent sur les résolutions réussies, regroupées par réglages. Le profil affiche les quatre configurations réussies les plus récentes.
 
 ## Intégrer le moteur de jeu

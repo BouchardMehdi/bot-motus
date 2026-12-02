@@ -2,13 +2,11 @@ import asyncio
 import json
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 
 import motus.database as database_module
-from motus import maintenance
 from motus.daily import DailyService
 from motus.database import Database
 from motus.duel import DuelError, DuelOptions, DuelService, DuelStatus
@@ -61,6 +59,55 @@ async def test_lobby_permissions_capacity_and_concurrent_membership(services):
     await duels.leave(1, lobby.number, member)
     await duels.cancel(1, lobby.number, 100)
     assert (await duels.panel(1, lobby.number)).status is DuelStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_rematch_copies_settings_and_requires_each_original_player_to_confirm(services):
+    _, daily, _, clock = services
+    lexicon = Lexicon([noun(word) for word in ("pêche", "pomme", "route")])
+    duels = DuelService(daily, lexicon, clock=lambda: clock[0])
+    lobby = await duels.create(1, 10, 100)
+    options = DuelOptions(TrainingOptions(GameRules(5, None, ignore_accents=False)), minutes=8, capacity=3)
+    await duels.configure(1, lobby.number, 100, options, revision=lobby.revision)
+    for member in (200, 300):
+        await duels.join(1, lobby.number, member)
+    with pytest.raises(DuelError, match="après la fin"):
+        await duels.rematch(1, lobby.number, 100)
+    await duels.start(1, lobby.number, 100)
+    for member in (100, 200, 300):
+        await duels.abandon(1, lobby.number, member)
+    finished = await duels.panel(1, lobby.number)
+
+    with pytest.raises(DuelError, match="participants"):
+        await duels.rematch(1, lobby.number, 400)
+    first, duplicate = await asyncio.gather(*(duels.rematch(1, lobby.number, 200) for _ in range(2)))
+    assert first.number == duplicate.number != lobby.number
+    assert (first.rematch_of, first.owner_id, first.channel_id, first.options) == (lobby.number, 200, 10, options)
+    assert [player.user_id for player in first.players] == [200]
+    with pytest.raises(DuelError, match="deux joueurs"):
+        await duels.start(1, first.number, 200)
+
+    joined = await duels.rematch(1, lobby.number, 300)
+    assert joined.number == first.number and joined.message_id is None
+    await duels.attach_message(1, first.number, 200, 10, 456)
+    await duels.attach_message(1, first.number, 200, 10, 456)
+    restarted = DuelService(daily, lexicon, clock=lambda: clock[0])
+    assert not await restarted.available_in(1, 10, 400)
+    with pytest.raises(DuelError, match="participants"):
+        await restarted.join(1, first.number, 400)
+    joined = await restarted.rematch(1, lobby.number, 300)
+    assert joined.number == first.number
+    assert {player.user_id for player in joined.players} == {200, 300}
+    with pytest.raises(DuelError, match="réglages du duel précédent"):
+        await restarted.configure(1, first.number, 200, DuelOptions(), revision=joined.revision)
+    await restarted.start(1, first.number, 200)
+    with pytest.raises(DuelError, match="fermé"):
+        await restarted.rematch(1, lobby.number, 100)
+    for member in (200, 300):
+        await restarted.abandon(1, first.number, member)
+    final = await restarted.panel(1, first.number)
+    assert final.solution not in (None, "pêche", finished.solution)
+    assert final.options == options
 
 
 @pytest.mark.asyncio
@@ -303,28 +350,28 @@ async def test_migration_removes_legacy_dm_delivery_and_preserves_active_grids(t
     duels = DuelService(daily, lexicon, clock=lambda: now)
     with monkeypatch.context() as patch:
         patch.setattr(database_module, "MIGRATIONS_PATH", original)
-        patch.setattr(maintenance, "is_active", AsyncMock(return_value=False))
         await database.initialize()
-        lobby = await duels.create(1, 10, 100)
-        await duels.join(1, lobby.number, 200)
+        legacy_options = asdict(DuelOptions())
+        del legacy_options["words"]["rules"]["expand_ligatures"]
         async with database.transaction() as connection:
             await connection.execute(
-                """UPDATE duels SET status = 'running', solution = 'pomme', solution_key = 'POMME',
-                    started_at = ?, options = json_remove(options, '$.words.rules.expand_ligatures') WHERE id = ?""",
-                (now.isoformat(), lobby.number),
+                """INSERT INTO duels
+                (id, guild_id, channel_id, owner_id, status, solution, solution_key, started_at, expires_at, options)
+                VALUES (1, '1', '10', '100', 'running', 'pomme', 'POMME', ?, ?, ?)""",
+                (now.isoformat(), (now + timedelta(minutes=5)).isoformat(), json.dumps(legacy_options)),
             )
             await connection.execute(
-                "UPDATE duel_players SET grid_delivery = 'pending', attempt_count = 1 WHERE duel_id = ? AND user_id = '200'",
-                (lobby.number,),
+                """INSERT INTO duel_players (duel_id, user_id, grid_delivery, attempt_count)
+                VALUES (1, '100', 'pending', 0), (1, '200', 'pending', 1)""",
             )
             await connection.execute(
                 """INSERT INTO duel_attempts (duel_id, user_id, ordinal, word, tiles, submitted_at)
-                VALUES (?, '200', 1, 'TABLE', 'absent,absent,absent,absent,correct', ?)""",
-                (lobby.number, now.isoformat()),
+                VALUES (1, '200', 1, 'TABLE', 'absent,absent,absent,absent,correct', ?)""",
+                (now.isoformat(),),
             )
 
     await database.initialize()
-    grid = await duels.grid(1, lobby.number, 200)
+    grid = await duels.grid(1, 1, 200)
     assert grid.attempts[0].word == "TABLE"
     assert not grid.words.rules.expand_ligatures
     async with database.connect() as connection:

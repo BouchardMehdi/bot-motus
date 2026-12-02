@@ -29,7 +29,7 @@ _PLAYER = {
 }
 _BUTTONS = {
     "join": "Rejoindre", "leave": "Quitter", "config": "Configurer", "start": "Lancer la partie",
-    "cancel": "Annuler", "play": "Ouvrir ma grille", "results": "Voir les grilles",
+    "cancel": "Annuler", "play": "Ouvrir ma grille", "results": "Voir les grilles", "rematch": "Revanche",
 }
 _ACK = {
     "join": "Tu es inscrit. Ta grille apparaîtra ici au lancement du duel.", "leave": "Tu as quitté le salon.",
@@ -41,6 +41,8 @@ def panel_embed(panel: DuelPanel) -> discord.Embed:
     text = [f"**{_STATE[panel.status]}** · Créateur <@{panel.owner_id}>"]
     if panel.status is DuelStatus.WAITING:
         text.append(f"{len(panel.players)}/{panel.options.capacity} joueurs · Expire {discord.utils.format_dt(panel.expires_at, 'R')}")
+        if panel.rematch_of is not None:
+            text.append(f"Revanche du duel #{panel.rematch_of} · Les anciens participants peuvent confirmer leur place.")
         text.append("En rejoignant, ta grille s’affichera ici au lancement, visible uniquement par toi.")
     if panel.status is DuelStatus.RUNNING:
         text.append(f"Fin {discord.utils.format_dt(panel.expires_at, 'R')}")
@@ -92,7 +94,7 @@ def options_text(options: DuelOptions) -> str:
 
 class DuelButton(
     discord.ui.DynamicItem[discord.ui.Button],
-    template=r"motus:duel:(?P<number>[0-9]{1,18}):(?P<action>join|leave|config|start|cancel|play|results)",
+    template=r"motus:duel:(?P<number>[0-9]{1,18}):(?P<action>join|leave|config|start|cancel|play|results|rematch)",
 ):
     def __init__(self, number: int, action: str) -> None:
         self.number = number
@@ -111,13 +113,18 @@ class DuelButton(
 def panel_view(panel: DuelPanel) -> discord.ui.View | None:
     actions = {
         DuelStatus.WAITING: ("join", "leave", "config", "start", "cancel"),
-        DuelStatus.RUNNING: ("play",), DuelStatus.FINISHED: ("results",),
+        DuelStatus.RUNNING: ("play",), DuelStatus.FINISHED: ("results", "rematch"),
     }.get(panel.status, ())
     if not actions:
         return None
     view = discord.ui.View(timeout=None)
     for action in actions:
-        view.add_item(DuelButton(panel.number, action))
+        if action == "config" and panel.rematch_of is not None:
+            continue
+        button = DuelButton(panel.number, action)
+        if action == "join" and panel.rematch_of is not None:
+            button.item.label = "Confirmer ma place"
+        view.add_item(button)
     return view
 
 
@@ -240,7 +247,7 @@ class DuelDiscord:
             panel = await self.service.panel(interaction.guild_id, number)
             message = interaction.message
             bot_user = self.client.user
-            result_card = action == "results" and message is not None and (
+            result_card = action in {"results", "rematch"} and message is not None and message.id != panel.message_id and (
                 (bot_user is not None and message.author.id == bot_user.id)
                 or (interaction.application_id is not None and message.webhook_id == interaction.application_id)
             )
@@ -262,6 +269,9 @@ class DuelDiscord:
             if action == "results":
                 await self.show_results(interaction, panel)
                 return
+            if action == "rematch":
+                await self.confirm_rematch(interaction, panel)
+                return
             method = {"join": self.service.join, "leave": self.service.leave, "cancel": self.service.cancel}[action]
             await method(panel.guild_id, number, interaction.user.id)
             key = (number, interaction.user.id)
@@ -276,6 +286,17 @@ class DuelDiscord:
             logger.exception("Erreur SQLite lors d’une action du duel.")
             await _reply_error(interaction, _DATABASE_ERROR)
 
+    async def confirm_rematch(self, interaction: discord.Interaction, original: DuelPanel) -> None:
+        panel = await self.service.rematch(original.guild_id, original.number, interaction.user.id)
+        if panel.message_id is None and panel.owner_id == interaction.user.id:
+            try:
+                await self.send_panel(interaction, panel)
+            except discord.HTTPException:
+                raise DuelError("Motus n’a pas pu publier la revanche. Vérifie ses permissions dans le salon.") from None
+        await interaction.edit_original_response(content=f"Ta place est confirmée pour la revanche #{panel.number}.")
+        if panel.owner_id != interaction.user.id:
+            self._waiting_grids[panel.number, interaction.user.id] = interaction
+
     async def send_panel(self, interaction: discord.Interaction, panel: DuelPanel) -> None:
         channel = interaction.channel
         if not isinstance(channel, discord.abc.Messageable):
@@ -289,7 +310,10 @@ class DuelDiscord:
             else:
                 raise DuelError("Le message du duel est toujours disponible dans son salon.")
 
-        message = await channel.send(embed=panel_embed(panel), view=panel_view(panel), allowed_mentions=discord.AllowedMentions.none())
+        message = await channel.send(
+            embed=panel_embed(panel), view=panel_view(panel), allowed_mentions=discord.AllowedMentions.none(),
+            nonce=f"dr:{panel.number}" if panel.rematch_of is not None else None,
+        )
         try:
             await self.service.attach_message(panel.guild_id, panel.number, interaction.user.id, channel.id, message.id)
         except (DuelError, OperationalError):

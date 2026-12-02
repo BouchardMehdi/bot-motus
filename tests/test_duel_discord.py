@@ -214,3 +214,43 @@ async def test_any_reader_can_open_private_details_from_the_public_result_card()
 
     reader.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     assert reader.edit_original_response.await_args.kwargs["view"].owner == 999
+
+
+@pytest.mark.asyncio
+async def test_rematch_button_publishes_once_and_confirms_other_players_privately():
+    service = Mock(spec=DuelService)
+    original = panel(DuelStatus.FINISHED)
+    rematch = replace(panel(), number=2, message_id=None, rematch_of=1)
+    service.panel.return_value = original
+    service.rematch.side_effect = [rematch, replace(rematch, message_id=2000)]
+    client = Mock(spec=discord.Client)
+    client.user = SimpleNamespace(id=555)
+    ui = DuelDiscord(client, service)
+    button = next(item for item in panel_view(original).children if item.item.label == "Revanche")
+    match = DuelButton.__discord_ui_compiled_template__.fullmatch(button.custom_id)
+    button = await DuelButton.from_custom_id(Mock(), Mock(), match)
+
+    initiator = interaction_for(111)
+    initiator.client = SimpleNamespace(duel_ui=ui)
+    initiator.channel = Mock(spec=discord.TextChannel)
+    initiator.channel.id = 100
+    initiator.channel.send.return_value = SimpleNamespace(id=2000)
+    await button.callback(initiator)
+
+    payload = initiator.channel.send.await_args.kwargs
+    assert "Revanche du duel #1" in payload["embed"].description
+    assert [item.item.label for item in payload["view"].children] == [
+        "Confirmer ma place", "Quitter", "Lancer la partie", "Annuler",
+    ]
+    assert payload["nonce"] == "dr:2"
+    service.attach_message.assert_awaited_once_with(10, 2, 111, 100, 2000)
+
+    player = interaction_for(222)
+    player.client = initiator.client
+    player.message = SimpleNamespace(id=9876, author=client.user)
+    await button.callback(player)
+    service.rematch.assert_awaited_with(10, 1, 222)
+    player.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    assert player.edit_original_response.await_args.kwargs["content"] == "Ta place est confirmée pour la revanche #2."
+    assert ui._waiting_grids[2, 222] is player
+    service.attach_message.assert_awaited_once()
