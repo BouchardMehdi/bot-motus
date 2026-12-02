@@ -12,6 +12,7 @@ from aiosqlite import Connection
 from .daily import DailyService
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon, SolutionFilters
+from .word_votes import retired_solution_keys
 from . import maintenance
 
 PAGE_SIZE = 7
@@ -198,10 +199,12 @@ class TrainingService:
         if await maintenance.is_active(connection):
             raise TrainingError(maintenance.MESSAGE)
         daily_key = await self._daily.current_solution_key(connection, now=now)
+        excluded = await retired_solution_keys(connection)
+        excluded.add(daily_key)
         rules = options.rules
         candidates = [
             (word, key) for word in self._lexicon.solutions(rules, options.filters())
-            if (key := normalize_word(word, ignore_accents=True)) != daily_key
+            if (key := normalize_word(word, ignore_accents=True)) not in excluded
         ]
         if not candidates:
             raise TrainingError("Aucun mot disponible avec ces réglages. Essaie une autre longueur ou difficulté.")

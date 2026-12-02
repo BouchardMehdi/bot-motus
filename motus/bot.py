@@ -24,6 +24,8 @@ from .results_discord import results_command
 from .training import TrainingService
 from .training_discord import training_command
 from .weekly_ranking_discord import PublicWeeklyRankingButton, WeeklyRankingPosts, weekly_ranking_command
+from .word_votes import WordVotes
+from .word_votes_discord import word_votes_command
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,7 @@ class MotusBot(discord.Client):
         super().__init__(intents=discord.Intents.none())
         self.tree = app_commands.CommandTree(self)
         self.database = daily.database
+        self.word_votes = WordVotes(daily)
         self.grid_tiles = GridTiles()
         self.test_guild = discord.Object(id=test_guild_id) if test_guild_id else None
         self.admin_guild = None
@@ -63,6 +66,7 @@ class MotusBot(discord.Client):
         self.tree.add_command(history_command(history))
         self.tree.add_command(training_command(training))
         self.tree.add_command(duel_commands(self.duel_ui))
+        self.tree.add_command(word_votes_command(self.word_votes))
         for command in feedback_commands(feedback_channel_id):
             self.tree.add_command(command)
 

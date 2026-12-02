@@ -14,6 +14,7 @@ from aiosqlite import Connection
 from .daily import PARIS, DailyService
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon
+from .word_votes import retired_solution_keys
 from .training import PAGE_SIZE, Difficulty, TrainingOptions
 from . import maintenance
 
@@ -469,7 +470,8 @@ class DuelService:
         self, connection: Connection, options: DuelOptions, now: datetime, *, previous: str | None = None,
     ) -> tuple[str, ...]:
         daily_key = await self._daily.current_solution_key(connection, now=now)
-        excluded = {daily_key}
+        excluded = await retired_solution_keys(connection)
+        excluded.add(daily_key)
         if previous is not None:
             excluded.add(normalize_word(previous, ignore_accents=True))
         return tuple(word for word in self._lexicon.solutions(options.words.rules, options.words.filters())

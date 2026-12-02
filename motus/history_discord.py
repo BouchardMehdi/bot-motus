@@ -19,6 +19,7 @@ from .results import ResultGrid, ResultsError
 from .results_discord import result_card
 from .training import TrainingBoard, TrainingError
 from .training_discord import training_card
+from .word_votes_discord import ReportWordButton
 
 logger = logging.getLogger(__name__)
 _MODE_LABELS = {HistoryMode.DAILY: "Mot du jour", HistoryMode.TRAINING: "Entraînement", HistoryMode.DUEL: "Duel"}
@@ -133,6 +134,8 @@ class HistoryGridView(HistoryView):
         else:
             self.attempts_page = 0
             self.remove_item(self.attempts)
+        if grid is not None and detail.entry.attempts and not getattr(grid, "protected", False):
+            self.actions.add_item(ReportWordButton(detail.entry.ref.mode.value, detail.entry.ref.number))
         self.add_card(card)
 
     @games.button(label="Partie plus ancienne")

@@ -12,6 +12,7 @@ from .daily_discord import check_owner
 from .game import GameRules, GameStatus, InvalidWordError
 from .grid_discord import NEWER_ATTEMPTS, OLDER_ATTEMPTS, GameView, attempt_page_footer, attempt_text, game_card, keyboard_text
 from .grid_tiles import GridTiles, tiles_for
+from .word_votes_discord import ReportWordButton
 from .training import (
     MAX_ATTEMPTS, MAX_LETTERS, MIN_LETTERS, PAGE_SIZE, Difficulty, TrainingBoard, TrainingError, TrainingOptions,
     TrainingService,
@@ -71,6 +72,8 @@ class TrainingView(GameView):
         for button in (self.guess, self.abandon, self.replay):
             if button.disabled:
                 self.actions.remove_item(button)
+        if not active and board.count and not board.protected:
+            self.actions.add_item(ReportWordButton("training", board.number))
         if board.last_page == 0 or board.protected:
             self.remove_item(self.navigation)
         self.add_card(training_card(board, emojis))

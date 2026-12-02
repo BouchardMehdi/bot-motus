@@ -1,4 +1,7 @@
 # Exclusions des solutions. Les graphies présentes dans le lexique restent jouables.
+# Graphies relevées en jeu et écartées du tirage.
+ruska
+
 # Sigles et abréviations connus, y compris des formes lexicalisées.
 etc
 laser
