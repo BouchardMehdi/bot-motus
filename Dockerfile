@@ -4,7 +4,8 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY motus/__init__.py motus/game.py motus/lexicon.py ./motus/
 COPY scripts/generate_dictionary.py ./scripts/
-COPY words/inclusions.tsv words/exclusions.txt words/exclusions-quotidien.txt ./words/
+COPY words/inclusions.tsv words/exclusions.txt words/exclusions-quotidien.txt \
+     words/emprunts.txt words/emprunts-usuels.txt ./words/
 RUN python -m scripts.generate_dictionary
 
 FROM python:3.12-slim
