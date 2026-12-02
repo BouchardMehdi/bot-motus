@@ -21,6 +21,8 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
 COPY motus/ ./motus/
 COPY --from=lexicon --chown=motus:motus /app/words/lexique.json.gz ./words/
 COPY words/LICENSE.md words/exclusions-quotidien.txt ./words/
+RUN chmod -R u=rwX,go=rX /app/motus /app/words
 
 USER motus
+RUN python -c "from motus.bot import MotusBot"
 CMD ["python", "-m", "motus"]
