@@ -47,6 +47,7 @@ async def test_unlimited_training_paginates_resumes_and_keeps_daily_scores_separ
     for index in range(12):
         board = await training.play(123, board.number, "TABLE", attempts_seen=index)
     assert board.status is GameStatus.IN_PROGRESS
+    assert board.solution is None
     assert board.count == 12 and len(board.attempts) == 7
     assert len((await training.board(123, board.number, page=1)).attempts) == 5
 
@@ -71,6 +72,8 @@ async def test_accent_mode_difficulty_replay_abandon_and_limited_loss(services):
     board = await training.open(123, options)
     lost = await training.play(123, board.number, "MURES", attempts_seen=0)
     assert lost.status is GameStatus.LOST
+    assert lost.solution == "MÛRES"
+    assert (await training.board(123, board.number)).solution == "MÛRES"
     next_game = await training.replay(123, board.number)
     assert next_game.number != board.number
     assert next_game.options == options
@@ -85,6 +88,7 @@ async def test_accent_mode_difficulty_replay_abandon_and_limited_loss(services):
     another = await training.open(123, TrainingOptions(GameRules(6, None)))
     abandoned = await training.abandon(123, another.number, attempts_seen=0)
     assert abandoned.status is GameStatus.ABANDONED
+    assert abandoned.solution == "ORANGE"
     stats = await training.stats(123)
     assert stats.all_games == TrainingCounts(1, 1, 1, 2)
     assert stats.unlimited == TrainingCounts(abandoned=1)
@@ -119,6 +123,7 @@ async def test_rollover_preserves_live_training_and_masks_unavoidable_overlap(se
         await training.play(123, board.number, "POMME", attempts_seen=1)
     ended = await training.abandon(123, board.number, attempts_seen=1)
     assert ended.protected and ended.status is GameStatus.ABANDONED
+    assert ended.solution is None
 
 
 @pytest.mark.asyncio

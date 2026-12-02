@@ -76,3 +76,24 @@ async def test_unlimited_history_keeps_global_attempt_numbers():
     reply = interaction.edit_original_response.await_args.kwargs
     texts = [item.content for item in reply["view"].walk_children() if isinstance(item, discord.ui.TextDisplay)]
     assert texts[1].startswith("`01` `◾ T`")
+
+
+@pytest.mark.asyncio
+async def test_last_failed_guess_displays_the_solution_on_the_training_grid():
+    options = TrainingOptions(GameRules(5, 1))
+    service = Mock(spec=TrainingService)
+    service.play.return_value = TrainingBoard(
+        1, options, GameStatus.LOST, 1, (Attempt("TABLE", (Tile.ABSENT,) * 5),), 0, solution="MÛRES",
+    )
+    view = TrainingView(service, TrainingBoard(1, options, GameStatus.IN_PROGRESS, 0, (), 0), 123)
+    modal = TrainingModal(view)
+    modal.word._value = "TABLE"
+    interaction = interaction_for(123)
+
+    await modal.on_submit(interaction)
+
+    service.play.assert_awaited_once_with(123, 1, "TABLE", attempts_seen=0)
+    updated = interaction.edit_original_response.await_args.kwargs["view"]
+    header = updated.children[0].children[0].content
+    assert "Essais épuisés" in header and "Mot à trouver · **MÛRES**" in header
+    assert updated.guess.disabled and not updated.replay.disabled
