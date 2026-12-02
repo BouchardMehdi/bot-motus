@@ -12,6 +12,7 @@ from aiosqlite import Connection
 from .database import Database
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, normalize_word
 from .lexicon import Lexicon
+from .word_votes import retired_solution_keys
 from . import maintenance
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -141,10 +142,13 @@ class DailyService:
 
         cycle = (await connection.execute_fetchall("SELECT COALESCE(MAX(cycle), 1) FROM daily_words"))[0][0]
         used = await connection.execute_fetchall("SELECT solution_key FROM daily_words WHERE cycle = ?", (cycle,))
-        available = self._solutions.keys() - {normalize_word(row["solution_key"], ignore_accents=True) for row in used}
+        candidates = self._solutions.keys() - await retired_solution_keys(connection)
+        if not candidates:
+            raise DailyGameError("Le lexique ne contient plus de solution pour le mot du jour.")
+        available = candidates - {normalize_word(row["solution_key"], ignore_accents=True) for row in used}
         if not available:
             cycle += 1
-            available = set(self._solutions)
+            available = candidates
 
         reserved_solutions = await connection.execute_fetchall(
             """SELECT solution_key FROM training_games WHERE status = 'in_progress'

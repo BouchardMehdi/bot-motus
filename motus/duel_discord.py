@@ -16,6 +16,7 @@ from .grid_tiles import GridTiles, tiles_for
 from .duel import DuelEntry, DuelError, DuelGrid, DuelOptions, DuelPanel, DuelService, DuelStatus
 from .game import GameRules, GameStatus, InvalidWordError
 from .training import PAGE_SIZE, Difficulty, TrainingError, TrainingOptions
+from .word_votes_discord import ReportWordButton
 
 logger = logging.getLogger(__name__)
 _DATABASE_ERROR = "Le duel est momentanément indisponible. Réessaie dans un instant."
@@ -456,6 +457,8 @@ class DuelGridView(GameView):
             self.actions.remove_item(self.abandon)
         if target is not None and target != owner:
             self.actions.remove_item(self.sharing)
+        elif grid.status is DuelStatus.FINISHED and grid.player.count:
+            self.actions.add_item(ReportWordButton("duel", grid.number))
         if not self.actions.children:
             self.remove_item(self.actions)
         if not grid.last_page:

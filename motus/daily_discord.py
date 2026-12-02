@@ -10,6 +10,7 @@ from .daily import DailyBoard, DailyGameError, DailyService
 from .game import GameFinishedError, GameStatus, InvalidWordError
 from .grid_discord import GameView, attempt_text, game_card, grid_text, keyboard_text
 from .grid_tiles import GridTiles, tiles_for
+from .word_votes_discord import ReportWordButton
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,8 @@ class DailyView(GameView):
             self.actions.remove_item(self.guess)
         if self.share.disabled:
             self.actions.remove_item(self.share)
+        if board.status in _SHAREABLE:
+            self.actions.add_item(ReportWordButton("daily", board.number))
         self.add_card(board_card(board, emojis))
         self._sharing = False
 

@@ -205,6 +205,14 @@ Pour ajouter une graphie ou une analyse, éditer `words/inclusions.tsv`. Les col
 
 Lexique provient d’un corpus de sous-titres. Sa couverture dépend du corpus et ses étiquettes peuvent contenir des erreurs. Les mots composés avec espaces, traits d’union ou apostrophes sont écartés par les règles de saisie. Les sigles, abréviations et noms propres sont incomplètement identifiés par la source. Les exclusions manuelles complètent le filtrage. Dans les modes configurables, l’option autorisant les noms propres pour le tirage s’applique aux analyses explicitement renseignées avec `NOM:pro`.
 
+### Signaler une solution
+
+**Signaler ce mot** est disponible depuis une grille privée terminée, notamment dans `/historique`. Il faut avoir proposé au moins un essai. Pour le mot du jour, le vote devient accessible après minuit à Paris, depuis l’historique. `/votes_mots` liste en privé les scrutins ouverts auxquels tu peux participer.
+
+Le vote est commun aux trois modes et à tous les serveurs. Chaque joueur éligible a une voix par mot, qu’il peut modifier jusqu’au retrait. Le retrait demande au minimum trois voix favorables et la majorité absolue des joueurs éligibles au moment du vote. Il s’applique aux futurs tirages. Les parties déjà commencées et la validation des propositions suivent leurs règles habituelles.
+
+Les emprunts attestés en français restent admis selon les filtres usuels. Les graphies douteuses relevées en jeu peuvent être écartées du tirage dans `words/exclusions.txt` ou par un vote. La liste initiale écarte notamment `ruska` à la suite du signalement. L’origine d’une graphie et son usage en français demandent une vérification lexicographique.
+
 ## Arborescence
 
 | Dossier | Usage prévu |
