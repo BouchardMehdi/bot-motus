@@ -56,20 +56,21 @@ async def test_weekend_is_shared_resumable_and_adds_points_to_the_ranking(servic
     with pytest.raises(WeekendError, match="grille a changé"):
         await weekend.play(20, other.week, "AGE", seen=0)
     won = await weekend.play(10, first.week, "age", seen=0)
-    assert (won.status, won.score, won.solution) == (GameStatus.WON, 3, "ÂGE")
+    assert (won.status, won.score, won.solution) == (GameStatus.WON, 15, "ÂGE")
+    assert won.score_provisional
 
     board = await daily.open(10)
     await daily.play(10, "POMME", day=board.day, attempts_seen=0)
     results = ResultsService(daily, clock=lambda: clock[0])
     ranking = await results.weekly_ranking()
-    assert [(entry.player_id, entry.total, entry.weekend_score) for entry in ranking.entries] == [(10, 10, 3)]
+    assert [(entry.player_id, entry.total, entry.weekend_score) for entry in ranking.entries] == [(10, 25, 15)]
 
     clock[0] = first.closes_at
     with pytest.raises(WeekendError, match="terminé"):
         await weekend.play(20, other.week, "AGE", seen=1)
     final = await results.weekly_ranking(WEEK)
     assert final.closed
-    assert [(entry.player_id, entry.total) for entry in final.entries] == [(10, 10), (20, 0)]
+    assert [(entry.player_id, entry.total) for entry in final.entries] == [(10, 25), (20, 0)]
     past = await weekend.open(20, previous=True)
     assert (past.status, past.score, past.solution) == (GameStatus.EXPIRED, 0, "ÂGE")
 
@@ -82,7 +83,43 @@ async def test_long_rare_weekend_challenge_gets_a_larger_budget(services, monkey
     board = await weekend.open(10)
     assert (board.rules.length, board.rules.difficulty, board.rules.game.max_attempts) == (14, 2, 9)
     board = await weekend.play(10, board.week, "extraordinaire", seen=0)
-    assert (board.status, board.score) == (GameStatus.WON, 18)
+    assert (board.status, board.score) == (GameStatus.WON, 15)
+
+
+@pytest.mark.asyncio
+async def test_weekend_points_follow_place_with_ties(services):
+    daily, weekend, _, clock = services
+    clock[0] += timedelta(seconds=1)
+    for player, tries in ((10, 4), (20, 2), (30, 2), (40, 1), (50, 3)):
+        board = await weekend.open(player)
+        for seen in range(tries - 1):
+            board = await weekend.play(player, board.week, "MUR", seen=seen)
+        board = await weekend.play(player, board.week, "AGE", seen=tries - 1)
+        if player == 10:
+            assert board.score == 15
+        if player == 30:
+            assert (await weekend.open(10)).score == 9
+    assert (await weekend.open(10)).score == 6
+    clock[0] = board.closes_at
+    results = ResultsService(daily, clock=lambda: clock[0])
+    ranking = await results.weekly_ranking(WEEK)
+    assert [(entry.player_id, entry.rank, entry.weekend_score) for entry in ranking.entries] == [
+        (40, 1, 15), (20, 2, 12), (30, 2, 12), (10, 4, 6), (50, 4, 6),
+    ]
+    assert not (await weekend.open(30)).score_provisional
+
+
+@pytest.mark.asyncio
+async def test_past_weekend_keeps_its_original_points(services):
+    daily, weekend, _, clock = services
+    previous_week = WEEK - timedelta(days=7)
+    clock[0] = weekend_window(previous_week)[0]
+    board = await weekend.open(10)
+    await weekend.play(10, board.week, "AGE", seen=0)
+    clock[0] = board.closes_at
+    assert (await weekend.open(10)).score == 3
+    results = ResultsService(daily, clock=lambda: clock[0])
+    assert (await results.weekly_ranking(previous_week)).entries[0].weekend_score == 3
 
 
 @pytest.mark.asyncio
@@ -93,6 +130,8 @@ async def test_summary_is_released_monday_at_eight_and_sent_privately_once(servi
     board = await weekend.open(10)
     await weekend.play(10, board.week, "MUR", seen=0)
     await weekend.play(10, board.week, "AGE", seen=1)
+    await weekend.open(20)
+    await weekend.play(20, board.week, "AGE", seen=0)
     day = await daily.open(20)
     await daily.play(20, "POMME", day=day.day, attempts_seen=0)
 
@@ -110,7 +149,7 @@ async def test_summary_is_released_monday_at_eight_and_sent_privately_once(servi
     summary = await summaries.get(10)
     assert summary.week == WEEK
     assert summary.daily == ModeSummary(0, 0, 0, None)
-    assert summary.weekend == ModeSummary(1, 1, 2, 2)
+    assert summary.weekend == ModeSummary(1, 1, 12, 2)
     assert summary.previous_weekend == ModeSummary(0, 0, 0, None)
     await send_weekly_summaries(client, summaries, clock[0])
     await send_weekly_summaries(client, WeeklySummaryService(daily.database, clock=lambda: clock[0]), clock[0])
@@ -118,7 +157,7 @@ async def test_summary_is_released_monday_at_eight_and_sent_privately_once(servi
     member.send.assert_awaited_once()
     embed = member.send.await_args.kwargs["embed"]
     assert embed.description == "Du **lundi 30/11/2026** au **dimanche 06/12/2026**"
-    assert embed.footer.text == "Total hebdomadaire · 2 points"
+    assert embed.footer.text == "Total hebdomadaire · 12 points · Nouveau barème cette semaine"
 
 
 @pytest.mark.asyncio
@@ -136,6 +175,7 @@ async def test_weekend_announcement_is_public_once_and_command_replies_privately
     await announce_weekend(client, daily.database, weekend)
     await announce_weekend(client, daily.database, weekend)
     channel.send.assert_awaited_once()
+    assert "15, 12, 9 points" in channel.send.await_args.kwargs["embed"].description
     view = channel.send.await_args.kwargs["view"]
     assert view.is_persistent() and view.children[0].custom_id == "motus:weekend:2026-11-30"
 

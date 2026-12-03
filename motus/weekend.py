@@ -15,6 +15,7 @@ from aiosqlite import Connection
 from . import maintenance
 from .game import Attempt, Game, GameRules, GameStatus, normalize_word
 from .lexicon import Lexicon, SolutionFilters
+from .scoring import POSITION_SCORING_FROM, WEEKLY_WEEKEND_POINTS, position_points
 from .word_votes import retired_solution_keys
 
 if TYPE_CHECKING:
@@ -50,6 +51,30 @@ async def weekend_keys(connection: Connection, today: date) -> set[str]:
     return {row[0] for row in rows}
 
 
+async def weekend_results(
+    connection: Connection, week: date, *, closed: bool, user: int | None = None,
+) -> list[Row]:
+    return await connection.execute_fetchall(
+        """WITH games AS (
+            SELECT game.user_id, game.status, game.score,
+                (SELECT count(*) FROM weekend_attempts WHERE week=game.week AND user_id=game.user_id) AS attempts
+            FROM weekend_games AS game WHERE game.week=:week
+        ), winners AS (
+            SELECT user_id, rank() OVER (ORDER BY attempts) AS place FROM games WHERE status='won'
+        )
+        SELECT games.*, winners.place FROM games LEFT JOIN winners USING (user_id)
+        WHERE (status IN ('won','lost') OR (:closed AND attempts > 0))
+            AND (:user IS NULL OR games.user_id=:user)""",
+        {"week": week.isoformat(), "closed": closed, "user": str(user) if user is not None else None},
+    )
+
+
+def weekend_points(week: date, result: Row) -> int:
+    if week < POSITION_SCORING_FROM:
+        return result["score"]
+    return position_points(result["place"], WEEKLY_WEEKEND_POINTS)
+
+
 @dataclass(frozen=True, slots=True)
 class WeekendRules:
     length: int
@@ -64,7 +89,7 @@ class WeekendRules:
         base = 4 if self.length <= 4 else 5 if self.length <= 7 else 6 if self.length <= 10 else 7
         return GameRules(self.length, base + self.difficulty)
 
-    def points(self, attempts: int) -> int:
+    def legacy_points(self, attempts: int) -> int:
         return max(1, self.length + 2 * self.difficulty - (attempts - 1))
 
 
@@ -78,6 +103,7 @@ class WeekendBoard:
     score: int = 0
     solution: str | None = None
     protected: bool = False
+    score_provisional: bool = False
 
 
 class WeekendService:
@@ -193,7 +219,7 @@ class WeekendService:
             validator = self._lexicon.validator(rules.game)
             attempt = game.play(word, is_allowed=lambda key: key == puzzle["solution_key"] or validator(key))
             await connection.execute("INSERT INTO weekend_attempts VALUES (?,?,?,?)", (*keys, seen + 1, attempt.word))
-            score = rules.points(seen + 1) if game.status is GameStatus.WON else 0
+            score = rules.legacy_points(seen + 1) if week < POSITION_SCORING_FROM and game.status is GameStatus.WON else 0
             updated, = await connection.execute_fetchall(
                 "UPDATE weekend_games SET status=?, score=? WHERE week=? AND user_id=? RETURNING *",
                 (game.status.value, score, *keys),
@@ -225,4 +251,12 @@ class WeekendService:
             protected = puzzle["solution_key"] in keys
         attempts = () if protected else (await self._game(connection, puzzle, record, status)).attempts
         solution = puzzle["solution"].upper() if not protected and (closed or status is GameStatus.WON) else None
-        return WeekendBoard(preview.week, preview.rules, status, attempts, preview.closes_at, record["score"], solution, protected)
+        score = record["score"]
+        ranked_win = preview.week >= POSITION_SCORING_FROM and status is GameStatus.WON
+        if ranked_win:
+            result, = await weekend_results(connection, preview.week, closed=closed, user=int(record["user_id"]))
+            score = weekend_points(preview.week, result)
+        return WeekendBoard(
+            preview.week, preview.rules, status, attempts, preview.closes_at, score, solution, protected,
+            score_provisional=ranked_win and not closed,
+        )
