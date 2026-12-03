@@ -75,7 +75,7 @@ class DailyView(GameView):
             self.actions.remove_item(self.guess)
         if self.share.disabled:
             self.actions.remove_item(self.share)
-        if board.status in _SHAREABLE:
+        if board.status is GameStatus.WON:
             self.actions.add_item(ReportWordButton("daily", board.number))
         self.add_card(board_card(board, emojis))
         self._sharing = False

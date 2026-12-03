@@ -29,7 +29,7 @@ from .weekly import WeeklySummaryService
 from .weekly_ranking_discord import PublicWeeklyRankingButton, WeeklyRankingPosts, weekly_ranking_command
 from .weekly_summary_discord import send_weekly_summaries
 from .word_votes import WordVotes
-from .word_votes_discord import word_votes_command
+from .word_votes_discord import PublicWordVoteButton, publish_word_votes, word_votes_command
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ class MotusBot(discord.Client):
         admin_guild_id: int | None = None, admin_user_id: int | None = None,
         feedback_channel_id: int | None = None,
     ) -> None:
-        super().__init__(intents=discord.Intents.none())
+        super().__init__(intents=discord.Intents(guilds=True))
         self.tree = app_commands.CommandTree(self)
         self.database = daily.database
         self.word_votes = WordVotes(daily)
@@ -79,6 +79,7 @@ class MotusBot(discord.Client):
 
     async def setup_hook(self) -> None:
         self.add_dynamic_items(DuelButton, MotusPanelButton, PublicRankingButton, PublicWeeklyRankingButton, WeekendButton)
+        self.add_dynamic_items(PublicWordVoteButton)
         if self.application_id is not None:
             try:
                 self.grid_tiles = GridTiles(await self.fetch_application_emojis())
@@ -107,6 +108,15 @@ class MotusBot(discord.Client):
             self._maintenance_announcements.start()
         if not self._weekend_and_summary.is_running():
             self._weekend_and_summary.start()
+        if not self._word_vote_updates.is_running():
+            self._word_vote_updates.start()
+
+    @tasks.loop(seconds=10)
+    async def _word_vote_updates(self) -> None:
+        try:
+            await publish_word_votes(self, self.word_votes)
+        except OperationalError:
+            logger.exception("Impossible de synchroniser les votes du dictionnaire avec SQLite.")
 
     @tasks.loop(seconds=10)
     async def _maintenance_announcements(self) -> None:
@@ -159,6 +169,7 @@ class MotusBot(discord.Client):
             logger.exception("Impossible de synchroniser les bilans personnels.")
 
     async def close(self) -> None:
+        self._word_vote_updates.cancel()
         self._duel_updates.cancel()
         self._daily_announcements.cancel()
         self._ranking_updates.cancel()

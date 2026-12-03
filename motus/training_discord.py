@@ -72,7 +72,7 @@ class TrainingView(GameView):
         for button in (self.guess, self.abandon, self.replay):
             if button.disabled:
                 self.actions.remove_item(button)
-        if not active and board.count and not board.protected:
+        if board.status is GameStatus.WON and not board.protected:
             self.actions.add_item(ReportWordButton("training", board.number))
         if board.last_page == 0 or board.protected:
             self.remove_item(self.navigation)
