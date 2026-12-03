@@ -16,7 +16,7 @@ from . import maintenance
 from .game import Attempt, Game, GameRules, GameStatus, normalize_word
 from .lexicon import Lexicon, SolutionFilters
 from .scoring import POSITION_SCORING_FROM, WEEKLY_WEEKEND_POINTS, position_points
-from .word_votes import retired_solution_keys
+from .word_votes import excluded_solution_keys
 
 if TYPE_CHECKING:
     from .daily import DailyService
@@ -129,7 +129,7 @@ class WeekendService:
         rows = await connection.execute_fetchall("SELECT * FROM weekend_words WHERE week=?", (week.isoformat(),))
         if rows:
             return rows[0]
-        excluded = await retired_solution_keys(connection)
+        excluded = await excluded_solution_keys(connection)
         excluded.add(await self._daily.current_solution_key(connection, now=now))
         reserved = await connection.execute_fetchall(
             """SELECT solution_key FROM training_games WHERE status='in_progress'

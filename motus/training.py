@@ -12,7 +12,7 @@ from aiosqlite import Connection
 from .daily import PARIS, DailyService
 from .game import DAILY_RULES, Attempt, Game, GameRules, GameStatus, Tile, best_letter_tiles, normalize_word, status_after_attempt
 from .lexicon import Lexicon, SolutionFilters
-from .word_votes import retired_solution_keys
+from .word_votes import excluded_solution_keys
 from .weekend import weekend_keys
 from . import maintenance
 
@@ -200,7 +200,7 @@ class TrainingService:
         if await maintenance.is_active(connection, maintenance.Mode.TRAINING):
             raise TrainingError(maintenance.message(maintenance.Mode.TRAINING))
         daily_key = await self._daily.current_solution_key(connection, now=now)
-        excluded = await retired_solution_keys(connection)
+        excluded = await excluded_solution_keys(connection)
         excluded.add(daily_key)
         excluded.update(await weekend_keys(connection, now.astimezone(PARIS).date()))
         rules = options.rules

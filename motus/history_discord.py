@@ -134,7 +134,7 @@ class HistoryGridView(HistoryView):
         else:
             self.attempts_page = 0
             self.remove_item(self.attempts)
-        if grid is not None and detail.entry.attempts and not getattr(grid, "protected", False):
+        if grid is not None and detail.entry.status is GameStatus.WON and not getattr(grid, "protected", False):
             self.actions.add_item(ReportWordButton(detail.entry.ref.mode.value, detail.entry.ref.number))
         self.add_card(card)
 

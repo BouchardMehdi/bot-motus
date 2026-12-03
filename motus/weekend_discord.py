@@ -17,6 +17,7 @@ from .grid_discord import GameView, attempt_text, game_card, keyboard_text
 from .grid_tiles import GridTiles, tiles_for
 from .scoring import POSITION_SCORING_FROM, WEEKLY_WEEKEND_POINTS
 from .weekend import DIFFICULTIES, WeekendBoard, WeekendError, WeekendService
+from .word_votes_discord import ReportWordButton
 
 logger = logging.getLogger(__name__)
 _ERROR = "Le défi du week-end est momentanément indisponible."
@@ -47,7 +48,11 @@ class WeekendGrid(GameView):
         self.service, self.board, self.owner = service, board, owner
         active = board.status is GameStatus.IN_PROGRESS
         if not active:
-            self.remove_item(self.actions)
+            self.actions.remove_item(self.guess)
+            if board.status is GameStatus.WON and not board.protected:
+                self.actions.add_item(ReportWordButton("weekend", board.week))
+            else:
+                self.remove_item(self.actions)
         rules = board.rules.game
         assert rules.max_attempts is not None
         result = {

@@ -460,7 +460,7 @@ class DuelGridView(GameView):
         own_grid = target in (None, owner)
         if not own_grid or grid.player.sharing_configured:
             self.actions.remove_item(self.sharing)
-        if own_grid and grid.status is DuelStatus.FINISHED and grid.player.count:
+        if own_grid and grid.status is DuelStatus.FINISHED and grid.player.status is GameStatus.WON:
             self.actions.add_item(ReportWordButton("duel", grid.number))
         if not self.actions.children:
             self.remove_item(self.actions)
