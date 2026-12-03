@@ -135,6 +135,28 @@ async def test_weekly_ranking_sums_daily_points(services):
 
 
 @pytest.mark.asyncio
+async def test_weekly_daily_points_use_attempts_then_exact_duration_and_share_ties(services):
+    daily, results, clock = services
+    clock[0] = datetime(2026, 11, 30, 12, tzinfo=UTC)
+    for player, elapsed, guesses in (
+        (404, 5, ("TABLE", "POMME")), (303, 4, ("POMME",)), (202, 2, ("POMME",)),
+        (101, 2, ("POMME",)), (505, 6, ("TABLE",) * 7),
+    ):
+        board = await daily.open(player)
+        clock[0] += timedelta(seconds=elapsed)
+        for seen, word in enumerate(guesses):
+            await daily.play(player, word, day=board.day, attempts_seen=seen)
+        if player == 202:
+            ranking = await results.weekly_ranking()
+            assert [(entry.player_id, entry.total) for entry in ranking.entries] == [(202, 10), (303, 8), (404, 6)]
+
+    ranking = await results.weekly_ranking()
+    assert [(entry.player_id, entry.rank, entry.daily_scores) for entry in ranking.entries] == [
+        (101, 1, (10,)), (202, 1, (10,)), (303, 3, (6,)), (404, 4, (4,)), (505, 5, (0,)),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_closed_rankings_find_last_player_beyond_the_first_page(services):
     daily, results, clock = services
     clock[0] = datetime(2026, 11, 29, 22, 50, tzinfo=UTC)

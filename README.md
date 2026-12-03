@@ -127,7 +127,7 @@ Lancer `/profil` pour voir ses statistiques ou renseigner l’option **joueur** 
 
 Les statistiques portent sur les parties quotidiennes terminées par une victoire ou une défaite. Une journée manquée interrompt la série à minuit, heure de Paris. Une défaite interrompt la série dès le dernier essai. Chaque partie est comptée une seule fois, quel que soit le serveur Discord depuis lequel elle a été jouée.
 
-Le profil et le classement hebdomadaire utilisent le même barème du Mot du jour, de 7 points au premier essai à 1 point au septième.
+Les points du profil restent calculés de 7 points au premier essai à 1 point au septième. Le bilan de la semaine affiche les points du classement hebdomadaire.
 
 Dans son propre `/profil`, le bouton **Bilan de la semaine** ouvre une carte privée. Chaque lundi à 8 h, heure de Paris, elle se met à jour pour la semaine écoulée et indique les dates du lundi au dimanche. Elle compare à la semaine précédente les parties jouées, les victoires, le taux de réussite, la moyenne d’essais sur les victoires et les points. Pour recevoir automatiquement le bilan par message privé Discord, activer **Recevoir le bilan en privé** et autoriser les messages privés du bot. L’envoi concerne les semaines avec au moins une partie terminée du Mot du jour ou une proposition au défi.
 
@@ -139,7 +139,14 @@ Le classement affiche la grille de chaque joueur dans l’ordre des rangs, y com
 
 Quand des joueurs terminent leur partie, Motus les regroupe dans la prochaine publication du classement du salon. Sur un serveur sans panneau, la première proposition de la journée réserve le salon de publication. À minuit, heure de Paris, Motus publie le classement final de la journée écoulée.
 
-**`/classement_hebdo`** ou **Consulter → Classement hebdomadaire** affiche publiquement la semaine en cours, du lundi au dimanche, heure de Paris. L’option **jour** sélectionne la semaine qui contient cette date. Motus additionne les points des mots du jour et le bonus du défi du week-end. Les victoires quotidiennes rapportent de 7 à 1 point selon le nombre d’essais. Les défaites, les parties expirées et les absences rapportent 0 point. Les joueurs avec le plus de points sont en tête. Les totaux identiques donnent des ex æquo. La commande applique aussi ce barème aux semaines passées.
+**`/classement_hebdo`** ou **Consulter → Classement hebdomadaire** affiche publiquement la semaine en cours, du lundi au dimanche, heure de Paris. L’option **jour** sélectionne la semaine qui contient cette date. À partir de la semaine du 30 novembre 2026, Motus additionne les points suivants.
+
+| Épreuve | 1ʳᵉ place | 2ᵉ place | 3ᵉ place | Autres gagnants |
+| --- | ---: | ---: | ---: | ---: |
+| Mot du jour, par jour | 10 | 8 | 6 | 4 |
+| Défi du week-end | 15 | 12 | 9 | 6 |
+
+Au Mot du jour, le nombre d’essais départage les gagnants, puis leur durée de résolution. Pour le défi, seul le nombre d’essais compte. Des joueurs ex æquo dans une épreuve gagnent les mêmes points, et la place suivante tient compte du nombre de joueurs déjà classés. Par exemple, deux joueurs premiers sont suivis d’une troisième place. Les points restent provisoires jusqu’à la clôture de l’épreuve. Les défaites, les parties expirées et les absences rapportent 0 point. La semaine rapporte jusqu’à 85 points. Des totaux hebdomadaires identiques donnent des ex æquo. Les semaines précédentes restent consultables avec leur barème d’origine.
 
 Chaque lundi à minuit, heure de Paris, Motus publie le classement de la semaine passée dans le salon du panneau ou, à défaut, le dernier salon où il a publié un classement quotidien la semaine passée. Une publication mise en attente est reprise après un redémarrage.
 
@@ -165,7 +172,7 @@ La longueur est tirée parmi celles disponibles dans le lexique à partir de tro
 | 8 à 10 lettres | 6 essais | 7 essais | 8 essais |
 | 11 lettres et plus | 7 essais | 8 essais | 9 essais |
 
-Une victoire rapporte autant de points que le mot a de lettres, avec un bonus de 0, 2 ou 4 points selon la difficulté et un point de moins par essai après le premier, avec un minimum de 1 point. Une défaite rapporte 0 point. Ces points alimentent le classement hebdomadaire de la semaine qui inclut le samedi du défi. La série du Mot du jour se calcule uniquement à partir des parties quotidiennes.
+Les gagnants du défi se partagent les places selon leur nombre d’essais. Ils gagnent **15, 12 ou 9 points** pour les trois premières places et **6 points** pour les suivantes. Toutes les victoires au même nombre d’essais rapportent le même score. Ces points alimentent le classement hebdomadaire de la semaine qui inclut le samedi du défi. La série du Mot du jour se calcule uniquement à partir des parties quotidiennes.
 
 ## Jouer en entraînement
 

@@ -1,6 +1,7 @@
 """Statistiques hebdomadaires du quotidien et du défi du week-end."""
 
 from collections.abc import Callable
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from sqlite3 import Row
@@ -9,36 +10,60 @@ from aiosqlite import Connection
 
 from .database import Database
 from .game import GameStatus
-from .scoring import daily_points
-from .weekend import PARIS, week_start
+from .scoring import POSITION_SCORING_FROM, WEEKLY_DAILY_POINTS, daily_points, daily_standings, position_points
+from .weekend import PARIS, week_start, weekend_points, weekend_results
+
+
+@dataclass(frozen=True, slots=True)
+class WeeklyGame:
+    user_id: int
+    day: str | None
+    status: GameStatus
+    attempts: int
+    points: int
 
 
 async def weekly_games(
     connection: Connection, week: date, today: date, *, user: int | None = None,
-) -> list[Row]:
+) -> list[WeeklyGame]:
     next_week = week + timedelta(days=7)
-    return await connection.execute_fetchall(
-        """SELECT game.user_id, puzzle.day, game.status, NULL AS score,
+    by_place = week >= POSITION_SCORING_FROM
+    daily = await connection.execute_fetchall(
+        """SELECT game.user_id, puzzle.day, game.status, game.started_at, game.finished_at,
             (SELECT count(*) FROM daily_attempts WHERE day_id=game.day_id AND user_id=game.user_id) AS attempts
         FROM daily_games AS game JOIN daily_words AS puzzle ON puzzle.id=game.day_id
         WHERE puzzle.day >= :week AND puzzle.day < :end AND game.status IN ('won','lost')
-            AND (:user IS NULL OR game.user_id=:user)
-        UNION ALL
-        SELECT game.user_id, NULL, game.status, game.score,
-            (SELECT count(*) FROM weekend_attempts WHERE week=game.week AND user_id=game.user_id)
-        FROM weekend_games AS game WHERE game.week=:week AND (:user IS NULL OR game.user_id=:user)
-            AND (game.status IN ('won','lost') OR (:closed AND EXISTS (
-                SELECT 1 FROM weekend_attempts WHERE week=game.week AND user_id=game.user_id
-            )))""",
+            AND (:user IS NULL OR game.user_id=:user OR (:by_place AND game.status='won'))""",
         {"week": week.isoformat(), "end": min(next_week, today + timedelta(days=1)).isoformat(),
-         "closed": today >= next_week, "user": str(user) if user is not None else None},
+         "by_place": by_place, "user": str(user) if user is not None else None},
     )
-
-
-def game_points(row: Row) -> int:
-    if row["score"] is not None:
-        return row["score"]
-    return daily_points(GameStatus(row["status"]), row["attempts"])
+    winners: dict[str, list[Row]] = defaultdict(list)
+    if by_place:
+        for row in daily:
+            if row["status"] == GameStatus.WON:
+                winners[row["day"]].append(row)
+    ranks = {
+        (day, player): rank
+        for day, rows in winners.items()
+        for player, rank, _, _ in daily_standings(rows)
+    }
+    weekly = []
+    for row in daily:
+        player = int(row["user_id"])
+        if user is not None and player != user:
+            continue
+        day, status, attempts = row["day"], GameStatus(row["status"]), row["attempts"]
+        if by_place:
+            points = position_points(ranks.get((day, player)), WEEKLY_DAILY_POINTS)
+        else:
+            points = daily_points(status, attempts)
+        weekly.append(WeeklyGame(player, day, status, attempts, points))
+    weekend = await weekend_results(connection, week, closed=today >= next_week, user=user)
+    weekly.extend(
+        WeeklyGame(int(row["user_id"]), None, GameStatus(row["status"]), row["attempts"], weekend_points(week, row))
+        for row in weekend
+    )
+    return weekly
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,10 +78,10 @@ class ModeSummary:
         return self.wins / self.games if self.games else None
 
 
-def _summarize(rows: list[Row]) -> ModeSummary:
-    wins = [row for row in rows if row["status"] == GameStatus.WON]
-    return ModeSummary(len(rows), len(wins), sum(game_points(row) for row in rows),
-                       sum(row["attempts"] for row in wins) / len(wins) if wins else None)
+def _summarize(rows: list[WeeklyGame]) -> ModeSummary:
+    wins = [row for row in rows if row.status is GameStatus.WON]
+    return ModeSummary(len(rows), len(wins), sum(row.points for row in rows),
+                       sum(row.attempts for row in wins) / len(wins) if wins else None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,13 +112,14 @@ class WeeklySummaryService:
         week = self.latest_week() if week is None else week
         today = self._clock().astimezone(PARIS).date()
         async with self.database.connect() as connection:
+            await connection.execute("BEGIN")
             current = await weekly_games(connection, week, today, user=user)
             prior = await weekly_games(connection, week - timedelta(days=7), today, user=user)
         return WeeklySummary(
-            week, _summarize([row for row in current if row["day"]]),
-            _summarize([row for row in current if row["day"] is None]),
-            _summarize([row for row in prior if row["day"]]),
-            _summarize([row for row in prior if row["day"] is None]),
+            week, _summarize([row for row in current if row.day is not None]),
+            _summarize([row for row in current if row.day is None]),
+            _summarize([row for row in prior if row.day is not None]),
+            _summarize([row for row in prior if row.day is None]),
         )
 
     async def subscribed(self, user: int) -> bool:

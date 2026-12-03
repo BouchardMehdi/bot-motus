@@ -15,6 +15,7 @@ from .database import Database
 from .game import GameStatus, InvalidWordError
 from .grid_discord import GameView, attempt_text, game_card, keyboard_text
 from .grid_tiles import GridTiles, tiles_for
+from .scoring import POSITION_SCORING_FROM, WEEKLY_WEEKEND_POINTS
 from .weekend import DIFFICULTIES, WeekendBoard, WeekendError, WeekendService
 
 logger = logging.getLogger(__name__)
@@ -25,11 +26,16 @@ def weekend_rules(board: WeekendBoard) -> str:
     rules = board.rules
     flags = (("Pluriels", rules.plurals), ("Formes féminines", rules.feminine),
              ("Noms propres", rules.proper), ("Verbes conjugués", rules.conjugated))
+    if board.week >= POSITION_SCORING_FROM:
+        first, second, third, others = WEEKLY_WEEKEND_POINTS
+        points = f"Classement par essais · **{first}, {second}, {third} points** aux trois premières places · **{others}** aux autres gagnants."
+    else:
+        points = f"Jusqu’à **{rules.legacy_points(1)} points** pour le classement hebdomadaire."
     return (
         f"**{rules.length} lettres · {DIFFICULTIES[rules.difficulty]} · {rules.game.max_attempts} essais**\n"
         "Accents ignorés\n"
         + " · ".join(f"{label} **{'oui' if enabled else 'non'}**" for label, enabled in flags)
-        + f"\nJusqu’à **{rules.points(1)} points** pour le classement hebdomadaire."
+        + f"\n{points}"
     )
 
 
@@ -50,6 +56,8 @@ class WeekendGrid(GameView):
             GameStatus.LOST: "Essais épuisés · 0 point",
             GameStatus.EXPIRED: "Défi clôturé · 0 point",
         }[board.status]
+        if board.score_provisional:
+            result += " · Score provisoire jusqu’à la clôture"
         text = f"{result}\n{weekend_rules(board)}"
         if board.solution is not None:
             text += f"\nMot à trouver · **{board.solution}**"

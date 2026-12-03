@@ -8,6 +8,7 @@ import discord
 from aiosqlite import OperationalError
 
 from .daily_discord import check_owner
+from .scoring import POSITION_SCORING_FROM
 from .weekly import ModeSummary, WeeklySummary, WeeklySummaryService
 
 logger = logging.getLogger(__name__)
@@ -18,15 +19,17 @@ def _decimal(value: float) -> str:
     return f"{value:.2f}".replace(".", ",")
 
 
-def _summary_text(current: ModeSummary, previous: ModeSummary) -> str:
+def _summary_text(current: ModeSummary, previous: ModeSummary, *, compare_points: bool) -> str:
     rate = f"{_decimal(current.rate * 100)} %" if current.rate is not None else "—"
     average = _decimal(current.average) if current.average is not None else "—"
     text = (
         f"Parties **{current.games}** · Victoires **{current.wins}** · Réussite **{rate}**\n"
         f"Essais moyens sur les victoires **{average}** · Points **{current.points}**\n"
         f"Écart avec la semaine précédente · {current.games - previous.games:+d} partie(s) · "
-        f"{current.wins - previous.wins:+d} victoire(s) · {current.points - previous.points:+d} point(s)"
+        f"{current.wins - previous.wins:+d} victoire(s)"
     )
+    if compare_points:
+        text += f" · {current.points - previous.points:+d} point(s)"
     if current.average is not None and previous.average is not None:
         delta = current.average - previous.average
         text += f" · {'+' if delta >= 0 else ''}{_decimal(delta)} essai(s) en moyenne"
@@ -42,9 +45,13 @@ def summary_embed(summary: WeeklySummary) -> discord.Embed:
         title="Ton bilan de la semaine", color=0x2D9069,
         description=f"Du **lundi {summary.week:%d/%m/%Y}** au **dimanche {sunday:%d/%m/%Y}**",
     )
-    embed.add_field(name="Mot du jour", value=_summary_text(summary.daily, summary.previous_daily), inline=False)
-    embed.add_field(name="Défi du week-end", value=_summary_text(summary.weekend, summary.previous_weekend), inline=False)
-    embed.set_footer(text=f"Total hebdomadaire · {summary.daily.points + summary.weekend.points} points")
+    compare_points = summary.week != POSITION_SCORING_FROM
+    embed.add_field(name="Mot du jour", value=_summary_text(summary.daily, summary.previous_daily, compare_points=compare_points), inline=False)
+    embed.add_field(name="Défi du week-end", value=_summary_text(summary.weekend, summary.previous_weekend, compare_points=compare_points), inline=False)
+    footer = f"Total hebdomadaire · {summary.daily.points + summary.weekend.points} points"
+    if not compare_points:
+        footer += " · Nouveau barème cette semaine"
+    embed.set_footer(text=footer)
     return embed
 
 

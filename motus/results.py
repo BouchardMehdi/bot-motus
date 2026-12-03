@@ -1,7 +1,7 @@
 """Résultats du mot du jour et historique personnel."""
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -11,8 +11,9 @@ from aiosqlite import Connection
 
 from .daily import PARIS, DailyService
 from .game import DAILY_RULES, Game, GameRules, GameStatus, Tile, normalize_word
+from .scoring import daily_standings
 from .weekend import week_start, weekend_keys
-from .weekly import game_points, weekly_games
+from .weekly import weekly_games
 
 _PAGE_SIZE = 8
 _WEEKLY_PAGE_SIZE = 8
@@ -128,7 +129,8 @@ class ResultsService:
             )
             if not rows:
                 return DailyRanking(day, (), closed=closed)
-            ranked = list(_daily_ranks(row for row in rows if row["status"] == GameStatus.WON))
+            winners = daily_standings(row for row in rows if row["status"] == GameStatus.WON)
+            ranked = [RankedPlayer(*winner) for winner in winners]
             last_rank = len(ranked) + 1
             ranked.extend(
                 RankedPlayer(
@@ -173,11 +175,12 @@ class ResultsService:
         closed = today >= next_monday
         end = min(next_monday, today + timedelta(days=1))
         async with self._database.connect() as connection:
+            await connection.execute("BEGIN")
             rows = await weekly_games(connection, monday, today)
         day_keys = [(monday + timedelta(days=index)).isoformat() for index in range((end - monday).days)]
         scores: dict[int, dict[str | None, int]] = defaultdict(dict)
         for row in rows:
-            scores[int(row["user_id"])][row["day"]] = game_points(row)
+            scores[row.user_id][row.day] = row.points
         players = [WeeklyPlayer(player, 0, tuple(values.get(day) for day in day_keys), values.get(None, 0))
                    for player, values in scores.items()]
         players.sort(key=lambda entry: (-entry.total, entry.player_id))
@@ -312,18 +315,3 @@ def _result(row: Row, attempts: int) -> Result:
 
 def _puzzle_rules(row: Row) -> GameRules:
     return GameRules(row["word_length"], row["max_attempts"], bool(row["ignore_accents"]), bool(row["expand_ligatures"]))
-
-
-def _daily_ranks(rows: Iterable[Row]) -> Iterator[RankedPlayer]:
-    scores = sorted((
-        row["attempts"], datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"]),
-        int(row["user_id"]),
-    ) for row in rows)
-    previous_score = None
-    rank = 0
-    for position, (attempts, duration, player_id) in enumerate(scores, 1):
-        score = attempts, duration
-        if score != previous_score:
-            rank = position
-            previous_score = score
-        yield RankedPlayer(player_id, rank, attempts, duration)

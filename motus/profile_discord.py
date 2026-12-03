@@ -71,7 +71,7 @@ def profile_embed(player: discord.Member | discord.User, stats: ProfileStats, ti
         name="Bilan",
         value=(
             f"**{stats.wins}** victoires · **{stats.losses}** défaites\n"
-            f"Record de série · **{stats.best_streak}** · Points · **{stats.points}**\n"
+            f"Record de série · **{stats.best_streak}** · Points du profil · **{stats.points}**\n"
             f"Essais moyens par victoire · **{average_text}**"
         ),
         inline=False,
