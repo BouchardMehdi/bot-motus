@@ -2,6 +2,7 @@
 
 import logging
 from datetime import date
+from math import ceil
 from re import Match
 
 import discord
@@ -13,7 +14,9 @@ from .daily import DailyGameError
 from .daily_discord import check_owner
 from .database import Database
 from .game import GameStatus, InvalidWordError
-from .grid_discord import GameView, attempt_text, game_card, keyboard_text
+from .grid_discord import (
+    MOBILE_GRID_COLUMNS, NEWER_ATTEMPTS, OLDER_ATTEMPTS, GameView, attempt_page_footer, attempt_text, game_card, keyboard_text,
+)
 from .grid_tiles import GridTiles, tiles_for
 from .scoring import POSITION_SCORING_FROM, WEEKLY_WEEKEND_POINTS
 from .weekend import DIFFICULTIES, WeekendBoard, WeekendError, WeekendService
@@ -21,6 +24,7 @@ from .word_votes_discord import ReportWordButton
 
 logger = logging.getLogger(__name__)
 _ERROR = "Le défi du week-end est momentanément indisponible."
+_GRID_LINES_PER_PAGE = 10
 
 
 def weekend_rules(board: WeekendBoard) -> str:
@@ -42,8 +46,11 @@ def weekend_rules(board: WeekendBoard) -> str:
 
 class WeekendGrid(GameView):
     actions = discord.ui.ActionRow()
+    navigation = discord.ui.ActionRow()
 
-    def __init__(self, service: WeekendService, board: WeekendBoard, owner: int, emojis: GridTiles | None) -> None:
+    def __init__(
+        self, service: WeekendService, board: WeekendBoard, owner: int, emojis: GridTiles | None, *, page: int | None = None,
+    ) -> None:
         super().__init__(timeout=900)
         self.service, self.board, self.owner = service, board, owner
         active = board.status is GameStatus.IN_PROGRESS
@@ -55,6 +62,14 @@ class WeekendGrid(GameView):
                 self.remove_item(self.actions)
         rules = board.rules.game
         assert rules.max_attempts is not None
+        lines_per_attempt = ceil(rules.word_length / MOBILE_GRID_COLUMNS)
+        page_size = min(7, max(1, _GRID_LINES_PER_PAGE // lines_per_attempt))
+        last_page = max(0, (len(board.attempts) - 1) // page_size)
+        self.page = last_page if page is None else min(max(0, page), last_page)
+        self.older.disabled = self.page == 0
+        self.newer.disabled = self.page == last_page
+        if not last_page or board.protected:
+            self.remove_item(self.navigation)
         result = {
             GameStatus.IN_PROGRESS: f"{len(board.attempts)}/{rules.max_attempts} essais · Fin {discord.utils.format_dt(board.closes_at, 'R')}",
             GameStatus.WON: f"Mot trouvé · **+{board.score} points** au classement hebdomadaire",
@@ -68,13 +83,21 @@ class WeekendGrid(GameView):
             text += f"\nMot à trouver · **{board.solution}**"
         elif board.protected:
             text += "\nGrille momentanément indisponible."
-        emojis = emojis if rules.word_length <= 10 and rules.max_attempts <= 7 else None
+        first = self.page * page_size
+        attempts = board.attempts[first:first + page_size]
+        if rules.max_attempts <= page_size:
+            row_count = rules.max_attempts
+        else:
+            show_empty = active and self.page == last_page and len(attempts) < page_size
+            row_count = max(1, len(attempts) + show_empty)
         grid = None if board.protected else attempt_text(
-            board.attempts, rules, row_count=rules.max_attempts, active=active, emojis=emojis,
+            attempts, rules, row_count=row_count, first=first + 1 if last_page else None,
+            active=active, emojis=emojis, mobile=True,
         )
         self.add_card(game_card(
             f"Défi du week-end · Semaine du {board.week:%d/%m/%Y}", text, grid=grid,
-            keyboard=keyboard_text(board.attempts, rules, emojis=emojis) if active else None,
+            keyboard=keyboard_text(board.attempts, rules, emojis=emojis, mobile=True) if active else None,
+            footer=attempt_page_footer(self.page, last_page, first + 1, len(attempts)),
             won=board.status is GameStatus.WON,
         ))
 
@@ -84,6 +107,26 @@ class WeekendGrid(GameView):
     @actions.button(label="Proposer un mot", style=discord.ButtonStyle.primary)
     async def guess(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.send_modal(WeekendGuess(self))
+
+    @navigation.button(label=OLDER_ATTEMPTS)
+    async def older(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._navigate(interaction, self.page - 1)
+
+    @navigation.button(label=NEWER_ATTEMPTS)
+    async def newer(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._navigate(interaction, self.page + 1)
+
+    async def _navigate(self, interaction: discord.Interaction, page: int) -> None:
+        await interaction.response.defer()
+        try:
+            board = await self.service.board(interaction.user.id, self.board.week)
+        except (WeekendError, DailyGameError) as error:
+            await interaction.followup.send(str(error), ephemeral=True)
+        except OperationalError:
+            await interaction.followup.send(_ERROR, ephemeral=True)
+        else:
+            await _edit_grid(interaction, self.service, board, page=page)
+            self.stop()
 
 
 class WeekendGuess(discord.ui.Modal):
@@ -110,9 +153,12 @@ class WeekendGuess(discord.ui.Modal):
             view.stop()
 
 
-async def _edit_grid(interaction: discord.Interaction, service: WeekendService, board: WeekendBoard) -> None:
+async def _edit_grid(
+    interaction: discord.Interaction, service: WeekendService, board: WeekendBoard, *, page: int | None = None,
+) -> None:
     await interaction.edit_original_response(
-        content=None, embeds=[], attachments=[], view=WeekendGrid(service, board, interaction.user.id, tiles_for(interaction)),
+        content=None, embeds=[], attachments=[],
+        view=WeekendGrid(service, board, interaction.user.id, tiles_for(interaction), page=page),
     )
 
 

@@ -202,6 +202,15 @@ class WeekendService:
         rows = await connection.execute_fetchall("SELECT * FROM weekend_games WHERE week=? AND user_id=?", keys)
         return rows[0] if rows else None
 
+    async def board(self, user: int, week: date) -> WeekendBoard:
+        async with self._database.transaction() as connection:
+            now = self._clock().astimezone(UTC)
+            puzzle = await connection.execute_fetchall("SELECT * FROM weekend_words WHERE week=?", (week.isoformat(),))
+            game = await self._game_row(connection, (week.isoformat(), str(user)))
+            if not puzzle or game is None:
+                raise WeekendError("Cette partie est indisponible.")
+            return await self._board(connection, puzzle[0], game, now)
+
     async def play(self, user: int, week: date, word: str, *, seen: int) -> WeekendBoard:
         async with self._database.transaction() as connection:
             now = self._clock().astimezone(UTC)
