@@ -165,7 +165,7 @@ Chaque samedi à 14 h, heure de Paris, Motus annonce le défi dans le salon du p
 
 Les rangées de cases d’un mot long se replient selon la largeur disponible dans Discord. Quand les essais sont répartis sur plusieurs pages, les boutons **Page d’essais** permettent de tous les revoir. Motus ouvre la page des derniers essais et conserve le clavier pendant la partie.
 
-La longueur est tirée parmi celles disponibles dans le lexique à partir de trois lettres. Les accents sont ignorés. Les pluriels, les formes féminines, les noms propres et les verbes conjugués sont autorisés ou écartés indépendamment à chaque tirage. Une règle activée indique que la catégorie est possible. La fréquence du mot dans le corpus détermine la difficulté.
+La longueur est tirée à partir de trois lettres, parmi celles pour lesquelles le lexique accepte au moins 25 propositions distinctes. Les accents sont ignorés et les graphies équivalentes en jeu comptent pour une seule proposition. Les pluriels, les formes féminines, les noms propres et les verbes conjugués sont autorisés ou écartés indépendamment à chaque tirage. Une règle activée indique que la catégorie est possible. La fréquence du mot dans le corpus détermine la difficulté.
 
 | Longueur | Courant | Intermédiaire | Rare |
 | --- | ---: | ---: | ---: |

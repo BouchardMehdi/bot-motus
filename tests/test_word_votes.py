@@ -130,7 +130,8 @@ async def test_tied_round_reopens_once_with_fresh_votes_and_empty_round_keeps_wo
 
 
 @pytest.mark.asyncio
-async def test_won_duel_and_weekend_can_be_reported_with_weekend_embargo(services):
+async def test_won_duel_and_weekend_can_be_reported_with_weekend_embargo(services, monkeypatch):
+    monkeypatch.setattr("motus.weekend._MIN_PROPOSALS", 1)
     daily, _, duels, lexicon, now = services
     votes = WordVotes(daily, clock=lambda: now[0])
     lobby = await duels.create(1, 101, 10)

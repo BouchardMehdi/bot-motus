@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from string import ascii_lowercase
 from unittest.mock import Mock
 
 import discord
@@ -35,6 +36,7 @@ async def services(tmp_path, monkeypatch):
     ])
     flags = iter((True, False, True, False))
     monkeypatch.setattr("motus.weekend.choice", lambda items: next(flags) if items == (False, True) else items[0])
+    monkeypatch.setattr("motus.weekend._MIN_PROPOSALS", 1)
     weekend = WeekendService(daily, lexicon, clock=lambda: clock[0])
     summaries = WeeklySummaryService(database, clock=lambda: clock[0])
     return daily, weekend, summaries, clock
@@ -87,6 +89,31 @@ async def test_long_rare_weekend_challenge_gets_a_larger_budget(services, monkey
     assert (board.rules.length, board.rules.difficulty, board.rules.game.max_attempts) == (14, 2, 9)
     board = await weekend.play(10, board.week, "extraordinaire", seen=0)
     assert (board.status, board.score) == (GameStatus.WON, 15)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("extra_long_proposal", "selected_length"), [(False, 3), (True, 24)])
+async def test_weekend_requires_25_distinct_playable_proposals(tmp_path, monkeypatch, extra_long_proposal, selected_length):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    now = weekend_window(WEEK)[0]
+    daily = DailyService(database, Lexicon([Entry("pomme", 12, (Analysis("pomme", "NOM"),))]), clock=lambda: now)
+    long_words = [f"a{letter}{'b' * 22}" for letter in ascii_lowercase[:25 if extra_long_proposal else 24]]
+    # Cette graphie accentuée ne crée aucun essai supplémentaire.
+    long_words.append("à" + long_words[0][1:])
+    lexicon = Lexicon([
+        Entry("bac", 12, (Analysis("bac", "NOM"),)),
+        *(Entry(f"b{letter}c", 1, (Analysis(f"b{letter}c", "SIG"),)) for letter in ascii_lowercase[1:25]),
+        *(Entry(word, 12, (Analysis(word, "NOM"),)) for word in long_words),
+    ])
+    weekend = WeekendService(daily, lexicon, clock=lambda: now)
+    monkeypatch.setattr("motus.weekend.choice", lambda items: items[-1])
+
+    board = await weekend.open(10)
+    assert board.rules.length == selected_length
+    if not extra_long_proposal:
+        played = await weekend.play(10, WEEK, "BYC", seen=0)
+        assert played.attempts[0].word == "BYC"
 
 
 @pytest.mark.asyncio

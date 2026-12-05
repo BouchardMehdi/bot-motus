@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 PARIS = ZoneInfo("Europe/Paris")
 DIFFICULTIES = ("Courant", "Intermédiaire", "Rare")
 _FREQUENCIES = ((10, None), (1, nextafter(10, 0)), (None, nextafter(1, 0)))
+_MIN_PROPOSALS = 25
 
 
 class WeekendError(ValueError):
@@ -137,15 +138,17 @@ class WeekendService:
         )
         excluded.update(normalize_word(row[0], ignore_accents=True) for row in reserved)
         flags = tuple(choice((False, True)) for _ in range(4))
+        lengths = [
+            length for length in self._lexicon.word_lengths()
+            if length >= 3 and self._lexicon.proposal_count(GameRules(length, None)) >= _MIN_PROPOSALS
+        ]
         pools: dict[int, list[tuple[WeekendRules, tuple[str, ...]]]] = {}
         for difficulty, (min_frequency, max_frequency) in enumerate(_FREQUENCIES):
             filters = SolutionFilters(
                 allow_plurals=flags[0], allow_feminines=flags[1], allow_proper_nouns=flags[2],
                 allow_conjugated=flags[3], min_frequency=min_frequency, max_frequency=max_frequency,
             )
-            for length in self._lexicon.word_lengths():
-                if length < 3:
-                    continue
+            for length in lengths:
                 rules = WeekendRules(length, difficulty, *flags)
                 candidates = tuple(
                     word for word in self._lexicon.solutions(rules.game, filters)
