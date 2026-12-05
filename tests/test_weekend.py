@@ -102,18 +102,23 @@ async def test_long_weekend_grid_keeps_emojis_and_navigates_attempt_pages():
     service = Mock(spec=WeekendService)
     service.board.return_value = board
 
-    empty = WeekendGrid(service, replace(board, attempts=()), 10, emojis)
+    empty_board = replace(board, rules=replace(board.rules, length=13), attempts=())
+    empty = WeekendGrid(service, empty_board, 10, emojis)
     display = [item.content for item in empty.walk_children() if isinstance(item, discord.ui.TextDisplay)]
-    assert sum(content.count("<:motus1_open:") for content in display) == 25
+    empty_row, = [line for content in display if content.startswith("-# Essai ") for line in content.splitlines()[1:]]
+    assert len(empty_row.split()) == 13 and empty_row.count("<:motus1_open:") == 13
     assert all("Essai 2" not in content for content in display)
 
     latest = WeekendGrid(service, board, 10, emojis)
     display = [item.content for item in latest.walk_children() if isinstance(item, discord.ui.TextDisplay)]
     assert latest.page == 2 and latest.newer.disabled and not latest.older.disabled
     assert any("Essais de cette partie · 5 à 6 · Page 3/3" in content for content in display)
-    assert any(content.startswith("-# Clavier") and "<:motus1_present_0041:" in content for content in display)
+    keyboard, = [content for content in display if content.startswith("-# Clavier")]
+    assert "<:motus1_present_0041:" in keyboard
+    assert [line.count("<:") for line in keyboard.splitlines()[1:]] == [10, 10, 6]
     rows = [line for content in display if content.startswith("-# Essai ") for line in content.splitlines()[1:]]
-    assert len(rows) == 10 and all(line.count("<:motus1_present_") == 5 for line in rows)
+    assert len(rows) == 2 and all(line.count("<:motus1_present_") == 25 for line in rows)
+    assert all(len(line.split()) == 25 for line in rows)
     assert latest.content_length() <= 4000 and latest.total_children_count <= 40
 
     interaction = Mock(spec=discord.Interaction)

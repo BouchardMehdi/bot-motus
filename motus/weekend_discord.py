@@ -92,13 +92,17 @@ class WeekendGrid(GameView):
             row_count = max(1, len(attempts) + show_empty)
         grid = None if board.protected else attempt_text(
             attempts, rules, row_count=row_count, first=first + 1 if last_page else None,
-            active=active, emojis=emojis, mobile=True,
+            active=active, emojis=emojis,
         )
+        grid_chars = sum(map(len, grid)) if isinstance(grid, tuple) else len(grid or "")
         self.add_card(game_card(
             f"Défi du week-end · Semaine du {board.week:%d/%m/%Y}", text, grid=grid,
-            keyboard=keyboard_text(board.attempts, rules, emojis=emojis, mobile=True) if active else None,
+            keyboard=keyboard_text(
+                board.attempts, rules, emojis=emojis, grid_budget=grid_chars + len(text) + 256,
+            ) if active else None,
             footer=attempt_page_footer(self.page, last_page, first + 1, len(attempts)),
             won=board.status is GameStatus.WON,
+            compact_first_attempt=first + 1 if lines_per_attempt > 1 else None,
         ))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
