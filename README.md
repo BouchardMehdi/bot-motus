@@ -163,6 +163,8 @@ Les boutons **Page d’essais** servent aussi à parcourir la grille d’un entr
 
 Chaque samedi à 14 h, heure de Paris, Motus annonce le défi dans le salon du panneau. Lancer `/weekend` ou cliquer sur **Jouer au défi** pour ouvrir sa grille privée. Le mot est commun à tous les serveurs et chaque joueur peut reprendre sa partie jusqu’au lundi à 0 h. Après la clôture, `/weekend` permet de retrouver son résultat. Pendant un autre défi, utiliser l’option **dernier** pour revoir sa dernière partie fermée.
 
+Les rangées de cases d’un mot long se replient selon la largeur disponible dans Discord. Quand les essais sont répartis sur plusieurs pages, les boutons **Page d’essais** permettent de tous les revoir. Motus ouvre la page des derniers essais et conserve le clavier pendant la partie.
+
 La longueur est tirée parmi celles disponibles dans le lexique à partir de trois lettres. Les accents sont ignorés. Les pluriels, les formes féminines, les noms propres et les verbes conjugués sont autorisés ou écartés indépendamment à chaque tirage. Une règle activée indique que la catégorie est possible. La fréquence du mot dans le corpus détermine la difficulté.
 
 | Longueur | Courant | Intermédiaire | Rare |

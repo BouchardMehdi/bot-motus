@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import Mock
 
@@ -7,11 +8,12 @@ import pytest_asyncio
 
 from motus.daily import DailyService
 from motus.database import Database
-from motus.game import GameStatus
+from motus.game import Attempt, GameStatus, Tile
+from motus.grid_tiles import LETTERS, STATES, GridTiles, tile_name
 from motus.lexicon import Analysis, Entry, Lexicon
 from motus.results import ResultsService
-from motus.weekend import WeekendError, WeekendService, weekend_window
-from motus.weekend_discord import announce_weekend, weekend_command
+from motus.weekend import WeekendBoard, WeekendError, WeekendRules, WeekendService, weekend_window
+from motus.weekend_discord import WeekendGrid, announce_weekend, weekend_command
 from motus.weekly import ModeSummary, WeeklySummaryService, summary_release
 from motus.weekly_summary_discord import send_weekly_summaries
 
@@ -73,6 +75,7 @@ async def test_weekend_is_shared_resumable_and_adds_points_to_the_ranking(servic
     assert [(entry.player_id, entry.total) for entry in final.entries] == [(10, 25), (20, 0)]
     past = await weekend.open(20, previous=True)
     assert (past.status, past.score, past.solution) == (GameStatus.EXPIRED, 0, "ÂGE")
+    assert await weekend.board(20, past.week) == past
 
 
 @pytest.mark.asyncio
@@ -84,6 +87,50 @@ async def test_long_rare_weekend_challenge_gets_a_larger_budget(services, monkey
     assert (board.rules.length, board.rules.difficulty, board.rules.game.max_attempts) == (14, 2, 9)
     board = await weekend.play(10, board.week, "extraordinaire", seen=0)
     assert (board.status, board.score) == (GameStatus.WON, 15)
+
+
+@pytest.mark.asyncio
+async def test_long_weekend_grid_keeps_emojis_and_navigates_attempt_pages():
+    names = [tile_name("open"), tile_name("spare")]
+    names.extend(tile_name(state, letter) for state in (*STATES.values(), "key") for letter in LETTERS)
+    emojis = GridTiles(
+        discord.PartialEmoji(name=name, id=18_000_000_000_000_000_000 + index) for index, name in enumerate(names)
+    )
+    attempts = tuple(Attempt(letter * 25, (Tile.PRESENT,) * 25) for letter in "ABCDEF")
+    board = WeekendBoard(WEEK, WeekendRules(25, 2, True, True, True, True), GameStatus.IN_PROGRESS,
+                         attempts, weekend_window(WEEK)[1])
+    service = Mock(spec=WeekendService)
+    service.board.return_value = board
+
+    empty_board = replace(board, rules=replace(board.rules, length=13), attempts=())
+    empty = WeekendGrid(service, empty_board, 10, emojis)
+    display = [item.content for item in empty.walk_children() if isinstance(item, discord.ui.TextDisplay)]
+    empty_row, = [line for content in display if content.startswith("-# Essai ") for line in content.splitlines()[1:]]
+    assert len(empty_row.split()) == 13 and empty_row.count("<:motus1_open:") == 13
+    assert all("Essai 2" not in content for content in display)
+
+    latest = WeekendGrid(service, board, 10, emojis)
+    display = [item.content for item in latest.walk_children() if isinstance(item, discord.ui.TextDisplay)]
+    assert latest.page == 2 and latest.newer.disabled and not latest.older.disabled
+    assert any("Essais de cette partie · 5 à 6 · Page 3/3" in content for content in display)
+    keyboard, = [content for content in display if content.startswith("-# Clavier")]
+    assert "<:motus1_present_0041:" in keyboard
+    assert [line.count("<:") for line in keyboard.splitlines()[1:]] == [10, 10, 6]
+    rows = [line for content in display if content.startswith("-# Essai ") for line in content.splitlines()[1:]]
+    assert len(rows) == 2 and all(line.count("<:motus1_present_") == 25 for line in rows)
+    assert all(len(line.split()) == 25 for line in rows)
+    assert latest.content_length() <= 4000 and latest.total_children_count <= 40
+
+    interaction = Mock(spec=discord.Interaction)
+    interaction.response = Mock(spec=discord.InteractionResponse)
+    interaction.user = discord.Object(id=10)
+    interaction.client = Mock(grid_tiles=emojis)
+    await latest.older.callback(interaction)
+    service.board.assert_awaited_once_with(10, WEEK)
+    previous = interaction.edit_original_response.await_args.kwargs["view"]
+    display = [item.content for item in previous.walk_children() if isinstance(item, discord.ui.TextDisplay)]
+    assert previous.page == 1 and not previous.newer.disabled
+    assert any("Essais de cette partie · 3 à 4 · Page 2/3" in content for content in display)
 
 
 @pytest.mark.asyncio

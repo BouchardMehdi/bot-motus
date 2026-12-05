@@ -9,7 +9,7 @@ from .grid_tiles import STATES, GridTiles
 
 _TILES = {Tile.CORRECT: "🟩", Tile.PRESENT: "🟨", Tile.ABSENT: "◾"}
 _KEY_ROWS = ("AZERTYUIOP", "QSDFGHJKLM", "WXCVBN")
-_MOBILE_COLUMNS = 5
+MOBILE_GRID_COLUMNS = 5
 _LEGEND = "-# 🟩 Bien placée · 🟨 Ailleurs · ◾ Absente"
 OLDER_ATTEMPTS = "← Page d’essais"
 NEWER_ATTEMPTS = "Page d’essais →"
@@ -23,15 +23,19 @@ def attempt_page_footer(page: int, last_page: int, first: int, count: int) -> st
 
 def game_card(
     title: str, description: str = "", *, grid: str | tuple[str, ...] | None = None,
-    keyboard: str | None = None, footer: str = "", won: bool = False,
+    keyboard: str | None = None, footer: str = "", won: bool = False, compact_first_attempt: int | None = None,
 ) -> discord.ui.Container:
     accent = 0x2D9069 if won else 0x5865F2
     header = f"### {title}\n{description}" if description else f"### {title}"
     card = discord.ui.Container(discord.ui.TextDisplay(header), accent_colour=accent)
     if isinstance(grid, tuple):
-        for line in grid:
-            heading = "#" if len(line.split()) <= _MOBILE_COLUMNS else "###"
-            card.add_item(discord.ui.TextDisplay(f"{heading} {line}"))
+        for index, line in enumerate(grid):
+            if compact_first_attempt is None:
+                heading = "#" if len(line.split()) <= MOBILE_GRID_COLUMNS else "###"
+                content = f"{heading} {line}"
+            else:
+                content = f"-# Essai {compact_first_attempt + index}\n{line}"
+            card.add_item(discord.ui.TextDisplay(content))
     elif grid is not None:
         card.add_item(discord.ui.Separator())
         card.add_item(discord.ui.TextDisplay(f"{grid}\n{_LEGEND}"))
@@ -63,7 +67,7 @@ def grid_text(
             return custom
 
     lines = []
-    number_rows = first is not None or columns > _MOBILE_COLUMNS
+    number_rows = first is not None or columns > MOBILE_GRID_COLUMNS
     first = first if first is not None else 1
     for index in range(row_count):
         if index < len(rows):
@@ -82,11 +86,11 @@ def grid_text(
             empty = "▫️" if active else "⬛"
             cells = [f"`{empty} ·`"] * columns
 
-        for offset in range(0, columns, _MOBILE_COLUMNS):
+        for offset in range(0, columns, MOBILE_GRID_COLUMNS):
             prefix = ""
             if number_rows:
                 prefix = f"`{first + index:02d}` " if not offset else "`↳ ` "
-            lines.append(prefix + " ".join(cells[offset:offset + _MOBILE_COLUMNS]))
+            lines.append(prefix + " ".join(cells[offset:offset + MOBILE_GRID_COLUMNS]))
     return "\n".join(lines)
 
 
@@ -124,7 +128,7 @@ def _emoji_rows(
 
 def keyboard_text(
     attempts: tuple[Attempt, ...], rules: GameRules, best: Mapping[str, Tile] | None = None, *,
-    emojis: GridTiles | None = None,
+    emojis: GridTiles | None = None, grid_budget: int | None = None,
 ) -> str:
     if best is None:
         best = best_letter_tiles(attempts, ignore_accents=rules.ignore_accents)
@@ -138,14 +142,15 @@ def keyboard_text(
         if all(key is not None for row in emoji_rows for key in row):
             keyboard = "\n".join("".join(key for key in row if key is not None) for row in emoji_rows)
             # Laisse la place aux sept rangées et à l’en-tête, même dans une partie à dix lettres.
-            grid_budget = 7 * (45 * rules.word_length + 2)
-            if len(keyboard) + grid_budget + 256 <= 4000:
+            if grid_budget is None:
+                grid_budget = 7 * (45 * rules.word_length + 2) + 256
+            if len(keyboard) + grid_budget <= 4000:
                 return keyboard
     lines = []
     for row in rows:
-        for offset in range(0, len(row), _MOBILE_COLUMNS):
+        for offset in range(0, len(row), MOBILE_GRID_COLUMNS):
             keys = []
-            for letter in row[offset:offset + _MOBILE_COLUMNS]:
+            for letter in row[offset:offset + MOBILE_GRID_COLUMNS]:
                 mark = f"{_TILES[best[letter]]} " if letter in best else ""
                 keys.append(f"`{mark}{letter}`")
             lines.append(" ".join(keys))
