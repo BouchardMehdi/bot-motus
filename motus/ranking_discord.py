@@ -1,6 +1,7 @@
 """Classement Discord du mot du jour."""
 
 import logging
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from hashlib import blake2s
 from re import Match
@@ -14,9 +15,10 @@ from discord import app_commands
 from . import announcement_health
 from .daily import PARIS
 from .database import Database
+from .game import Tile
 from .grid_tiles import STATES, GridTiles, tiles_for
 from .ranking_phrases import DAILY_PHRASES, closing_lines
-from .results import DailyRanking, RankedPlayer, ResultsError, ResultsService
+from .results import DailyRanking, ResultsError, ResultsService
 
 logger = logging.getLogger(__name__)
 _DATABASE_ERROR = "Le classement est momentanément indisponible. Réessaie dans un instant."
@@ -30,20 +32,20 @@ def _duration_text(duration: timedelta) -> str:
 
 def ranking_embeds(ranking: DailyRanking, emojis: GridTiles | None = None) -> list[discord.Embed]:
     title = f"Classement Motus · {ranking.day:%d/%m/%Y}" + (" · Final" if ranking.closed else "")
-    embed = discord.Embed(title=title, color=0x2D9069)
-    if not ranking.entries:
-        embed.description = "Aucune partie à classer."
-        return [embed]
-    if ranking.closed:
-        embed.description = closing_lines(DAILY_PHRASES, ranking.first_player_id, ranking.last_player_id) or None
-    colors = _ranking_colors(emojis)
-    cards = [embed]
+    description = closing_lines(DAILY_PHRASES, ranking.first_player_id, ranking.last_player_id) if ranking.closed else ""
+    fields = []
     for entry in ranking.entries:
-        value = _mini_grid(entry, ranking, colors)
-        if len(value) > 1024:
-            value = _mini_grid(entry, ranking, _FALLBACK_TILES)
         status = " · Non trouvé" if entry.duration is None else ""
         name = f"#{entry.rank} · {entry.attempts}/{ranking.rows} essais{status}"
+        footer = f"*{_duration_text(entry.duration)}*" if entry.duration is not None else ""
+        fields.append((name, ranking_grid(entry.player_id, entry.tiles, ranking.columns, ranking.rows, emojis, footer=footer)))
+    return ranking_cards(title, fields, description=description)
+
+
+def ranking_cards(title: str, fields: list[tuple[str, str]], *, description: str = "") -> list[discord.Embed]:
+    embed = discord.Embed(title=title, color=0x2D9069, description=(description or None) if fields else "Aucune partie à classer.")
+    cards = [embed]
+    for name, value in fields:
         if len(embed.fields) >= 25 or len(embed) + len(name) + len(value) > 6000:
             embed = discord.Embed(title=f"{title} · Suite", color=0x2D9069)
             cards.append(embed)
@@ -59,11 +61,30 @@ def _ranking_colors(emojis: GridTiles | None) -> dict[str, str]:
     return _FALLBACK_TILES
 
 
-def _mini_grid(entry: RankedPlayer, ranking: DailyRanking, colors: dict[str, str]) -> str:
-    rows = ["".join(colors[STATES[tile]] for tile in row) for row in entry.tiles]
-    rows.extend([colors["spare"] * ranking.columns] * (ranking.rows - len(rows)))
-    duration = (f"*{_duration_text(entry.duration)}*",) if entry.duration is not None else ()
-    return "\n".join((f"<@{entry.player_id}>", *rows, *duration))
+def ranking_grid(
+    player_id: int, tiles: tuple[tuple[Tile, ...], ...], columns: int, row_count: int,
+    emojis: GridTiles | None, *, footer: str = "",
+) -> str:
+    def render(colors: dict[str, str]) -> str:
+        rows = ["".join(colors[STATES[tile]] for tile in row) for row in tiles]
+        rows.extend([colors["spare"] * columns] * (row_count - len(rows)))
+        return "\n".join((f"<@{player_id}>", *rows, *((footer,) if footer else ())))
+
+    content = render(_ranking_colors(emojis))
+    return content if len(content) <= 1024 else render(_FALLBACK_TILES)
+
+
+async def send_ranking_cards(channel: discord.PartialMessageable, cards: Iterable[discord.Embed], nonce_key: str) -> int:
+    first_id = 0
+    for index, embed in enumerate(cards):
+        key = f"{nonce_key}:{index}" if index else nonce_key
+        message = await channel.send(
+            embed=embed, allowed_mentions=discord.AllowedMentions.none(),
+            nonce=blake2s(key.encode(), digest_size=10).hexdigest(),
+        )
+        if not index:
+            first_id = message.id
+    return first_id
 
 
 class PublicRankingButton(discord.ui.DynamicItem[discord.ui.Button], template=r"motus:ranking:(?P<day>\d{4}-\d{2}-\d{2})"):
@@ -163,17 +184,10 @@ class DailyRankingPosts:
 
     async def _publish(self, post: Row, ranking: DailyRanking, revision: int) -> int:
         channel = self.client.get_partial_messageable(int(post["channel_id"]))
-        first, *more = ranking_embeds(ranking, getattr(self.client, "grid_tiles", None))
+        cards = ranking_embeds(ranking, getattr(self.client, "grid_tiles", None))
         event = "final" if ranking.closed else str(revision)
         nonce_key = f"daily:{post['guild_id']}:{ranking.day}:{event}"
-        mentions = discord.AllowedMentions.none()
-        message = await channel.send(
-            embed=first, allowed_mentions=mentions, nonce=blake2s(nonce_key.encode(), digest_size=10).hexdigest(),
-        )
-        for index, embed in enumerate(more, start=1):
-            nonce = blake2s(f"{nonce_key}:{index}".encode(), digest_size=10).hexdigest()
-            await channel.send(embed=embed, allowed_mentions=mentions, nonce=nonce)
-        return message.id
+        return await send_ranking_cards(channel, cards, nonce_key)
 
 
 async def show_ranking(interaction: discord.Interaction, service: ResultsService, *, jour: str | None = None) -> None:

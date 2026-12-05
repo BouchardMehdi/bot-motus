@@ -176,6 +176,8 @@ La longueur est tirée à partir de trois lettres, parmi celles pour lesquelles 
 
 Les gagnants du défi se partagent les places selon leur nombre d’essais. Ils gagnent **15, 12 ou 9 points** pour les trois premières places et **6 points** pour les suivantes. Toutes les victoires au même nombre d’essais rapportent le même score. Ces points alimentent le classement hebdomadaire de la semaine qui inclut le samedi du défi. La série du Mot du jour se calcule uniquement à partir des parties quotidiennes.
 
+**`/classement_weekend`** affiche publiquement le classement du défi, avec les mini-grilles sans lettres. L’option **jour** permet de choisir une semaine passée. Motus publie automatiquement le classement dans le salon du panneau quand des joueurs terminent leur partie, puis à la clôture du défi, le lundi à minuit (heure de Paris). Sur un serveur sans panneau, le premier essai valide réserve le salon de publication. Les joueurs qui n’ont pas trouvé partagent la dernière place. Au classement final, il inclut aussi ceux qui ont proposé au moins un mot sans terminer.
+
 ## Jouer en entraînement
 
 Lancer `/entrainement` pour jouer en solo ou reprendre une partie en cours après un redémarrage. Pour une nouvelle partie, les réglages par défaut sont 5 lettres, 7 essais et les accents ignorés. Les options permettent de choisir de 4 à 10 lettres, de 1 à 30 essais ou les essais illimités, ainsi que les accents stricts. Les options de conjugaison, de pluriel, de féminin et de nom propre filtrent les solutions. Les noms propres disponibles dépendent des analyses du lexique.
