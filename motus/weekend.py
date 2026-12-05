@@ -1,6 +1,7 @@
 """Défi commun du samedi 14 h au lundi minuit, heure de Paris."""
 
 import json
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -13,7 +14,7 @@ from zoneinfo import ZoneInfo
 from aiosqlite import Connection
 
 from . import maintenance
-from .game import Attempt, Game, GameRules, GameStatus, normalize_word
+from .game import Attempt, Game, GameRules, GameStatus, Tile, normalize_word
 from .lexicon import Lexicon, SolutionFilters
 from .scoring import POSITION_SCORING_FROM, WEEKLY_WEEKEND_POINTS, position_points
 from .word_votes import excluded_solution_keys
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 PARIS = ZoneInfo("Europe/Paris")
 DIFFICULTIES = ("Courant", "Intermédiaire", "Rare")
 _FREQUENCIES = ((10, None), (1, nextafter(10, 0)), (None, nextafter(1, 0)))
+_MIN_PROPOSALS = 25
 
 
 class WeekendError(ValueError):
@@ -106,6 +108,55 @@ class WeekendBoard:
     score_provisional: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class WeekendRankingEntry:
+    player_id: int
+    rank: int
+    won: bool
+    tiles: tuple[tuple[Tile, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class WeekendRanking:
+    week: date
+    rules: GameRules
+    closed: bool
+    entries: tuple[WeekendRankingEntry, ...]
+
+
+async def weekend_ranking(connection: Connection, now: datetime, week: date | None = None) -> WeekendRanking:
+    puzzles = await connection.execute_fetchall(
+        """SELECT * FROM weekend_words WHERE opens_at <= ? AND (? IS NULL OR week = ?)
+        ORDER BY week DESC LIMIT 1""",
+        (now.astimezone(UTC).isoformat(), week.isoformat() if week else None, week.isoformat() if week else None),
+    )
+    if not puzzles:
+        raise WeekendError("Aucun défi du week-end à classer pour cette période.")
+    puzzle = puzzles[0]
+    week = date.fromisoformat(puzzle["week"])
+    rules = WeekendRules(**json.loads(puzzle["rules"])).game
+    closed = now >= datetime.fromisoformat(puzzle["closes_at"])
+    results = await weekend_results(connection, week, closed=closed)
+    last_place = 1 + sum(row["place"] is not None for row in results)
+    ordered = sorted(results, key=lambda row: (row["place"] or last_place, int(row["user_id"])))
+    qualified = {row["user_id"] for row in ordered}
+    words: dict[str, list[str]] = defaultdict(list)
+    for row in await connection.execute_fetchall(
+        "SELECT user_id, word FROM weekend_attempts WHERE week = ? ORDER BY user_id, ordinal", (week.isoformat(),),
+    ):
+        if row["user_id"] in qualified:
+            words[row["user_id"]].append(row["word"])
+    entries = []
+    for row in ordered:
+        status = GameStatus(row["status"])
+        game = Game.restore(puzzle["solution"], rules, words[row["user_id"]], status=status)
+        entries.append(WeekendRankingEntry(
+            int(row["user_id"]), row["place"] or last_place, status is GameStatus.WON,
+            tuple(attempt.tiles for attempt in game.attempts),
+        ))
+    return WeekendRanking(week, rules, closed, tuple(entries))
+
+
 class WeekendService:
     def __init__(
         self, daily: "DailyService", lexicon: Lexicon, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -137,15 +188,17 @@ class WeekendService:
         )
         excluded.update(normalize_word(row[0], ignore_accents=True) for row in reserved)
         flags = tuple(choice((False, True)) for _ in range(4))
+        lengths = [
+            length for length in self._lexicon.word_lengths()
+            if length >= 3 and self._lexicon.proposal_count(GameRules(length, None)) >= _MIN_PROPOSALS
+        ]
         pools: dict[int, list[tuple[WeekendRules, tuple[str, ...]]]] = {}
         for difficulty, (min_frequency, max_frequency) in enumerate(_FREQUENCIES):
             filters = SolutionFilters(
                 allow_plurals=flags[0], allow_feminines=flags[1], allow_proper_nouns=flags[2],
                 allow_conjugated=flags[3], min_frequency=min_frequency, max_frequency=max_frequency,
             )
-            for length in self._lexicon.word_lengths():
-                if length < 3:
-                    continue
+            for length in lengths:
                 rules = WeekendRules(length, difficulty, *flags)
                 candidates = tuple(
                     word for word in self._lexicon.solutions(rules.game, filters)
@@ -211,7 +264,9 @@ class WeekendService:
                 raise WeekendError("Cette partie est indisponible.")
             return await self._board(connection, puzzle[0], game, now)
 
-    async def play(self, user: int, week: date, word: str, *, seen: int) -> WeekendBoard:
+    async def play(
+        self, user: int, week: date, word: str, *, seen: int, guild_id: int | None = None, channel_id: int | None = None,
+    ) -> WeekendBoard:
         async with self._database.transaction() as connection:
             now = self._clock().astimezone(UTC)
             puzzle = await self._current(connection, now)
@@ -233,6 +288,19 @@ class WeekendService:
                 "UPDATE weekend_games SET status=?, score=? WHERE week=? AND user_id=? RETURNING *",
                 (game.status.value, score, *keys),
             )
+            finished = game.status is not GameStatus.IN_PROGRESS
+            if seen == 0 or finished:
+                await connection.execute(
+                    """INSERT OR IGNORE INTO weekend_ranking_posts (week, guild_id, channel_id)
+                    SELECT ?, guild_id, channel_id FROM motus_panels""", (keys[0],),
+                )
+                if guild_id is not None and channel_id is not None:
+                    await connection.execute(
+                        "INSERT OR IGNORE INTO weekend_ranking_posts (week, guild_id, channel_id) VALUES (?, ?, ?)",
+                        (keys[0], str(guild_id), str(channel_id)),
+                    )
+            if finished:
+                await connection.execute("UPDATE weekend_ranking_posts SET revision = revision + 1 WHERE week = ?", (keys[0],))
             return await self._board(connection, puzzle, updated, now)
 
     @staticmethod

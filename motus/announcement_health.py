@@ -9,6 +9,8 @@ from .database import Database
 PUBLICATIONS = {
     "daily": "Mot du jour",
     "weekend": "Défi du week-end",
+    "weekend_ranking": "Classement du week-end",
+    "weekend_final": "Classement du week-end final",
     "daily_ranking": "Classement quotidien",
     "daily_final": "Classement quotidien final",
     "weekly_ranking": "Classement hebdomadaire",

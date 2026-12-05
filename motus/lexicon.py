@@ -113,7 +113,14 @@ class Lexicon:
 
     def validator(self, rules: GameRules) -> Callable[[str], bool]:
         """Renvoie le validateur de clés normalisées attendu par Game.play."""
-        return self._guess_keys.get((rules.word_length, rules.ignore_accents, rules.expand_ligatures), set()).__contains__
+        return self._proposals(rules).__contains__
+
+    def proposal_count(self, rules: GameRules) -> int:
+        """Compte les propositions distinctes acceptées par le validateur."""
+        return len(self._proposals(rules))
+
+    def _proposals(self, rules: GameRules) -> set[str]:
+        return self._guess_keys.get((rules.word_length, rules.ignore_accents, rules.expand_ligatures), set())
 
     def word_lengths(self) -> tuple[int, ...]:
         return tuple(sorted(length for length, expanded in self._entries if expanded))

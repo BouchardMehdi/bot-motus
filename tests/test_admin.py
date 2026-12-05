@@ -216,6 +216,7 @@ async def test_maintenance_modes_have_independent_deadlines_and_allow_resuming_w
     now = 1_800_000_000
     monkeypatch.setattr(maintenance, "time", lambda: now)
     monkeypatch.setattr("motus.weekend.choice", lambda choices: choices[0])
+    monkeypatch.setattr("motus.weekend._MIN_PROPOSALS", 1)
     clock = lambda: datetime(2026, 12, 5, 15, tzinfo=UTC)
     lexicon = Lexicon([
         Entry(word, 12, (Analysis(word, "NOM"),)) for word in ("pomme", "table", "mur")

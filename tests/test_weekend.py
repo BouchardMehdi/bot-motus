@@ -1,5 +1,7 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from string import ascii_lowercase
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import discord
@@ -14,6 +16,7 @@ from motus.lexicon import Analysis, Entry, Lexicon
 from motus.results import ResultsService
 from motus.weekend import WeekendBoard, WeekendError, WeekendRules, WeekendService, weekend_window
 from motus.weekend_discord import WeekendGrid, announce_weekend, weekend_command
+from motus.weekend_ranking_discord import WeekendRankingPosts
 from motus.weekly import ModeSummary, WeeklySummaryService, summary_release
 from motus.weekly_summary_discord import send_weekly_summaries
 
@@ -35,6 +38,7 @@ async def services(tmp_path, monkeypatch):
     ])
     flags = iter((True, False, True, False))
     monkeypatch.setattr("motus.weekend.choice", lambda items: next(flags) if items == (False, True) else items[0])
+    monkeypatch.setattr("motus.weekend._MIN_PROPOSALS", 1)
     weekend = WeekendService(daily, lexicon, clock=lambda: clock[0])
     summaries = WeeklySummaryService(database, clock=lambda: clock[0])
     return daily, weekend, summaries, clock
@@ -87,6 +91,31 @@ async def test_long_rare_weekend_challenge_gets_a_larger_budget(services, monkey
     assert (board.rules.length, board.rules.difficulty, board.rules.game.max_attempts) == (14, 2, 9)
     board = await weekend.play(10, board.week, "extraordinaire", seen=0)
     assert (board.status, board.score) == (GameStatus.WON, 15)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("extra_long_proposal", "selected_length"), [(False, 3), (True, 24)])
+async def test_weekend_requires_25_distinct_playable_proposals(tmp_path, monkeypatch, extra_long_proposal, selected_length):
+    database = Database(tmp_path / "motus.db")
+    await database.initialize()
+    now = weekend_window(WEEK)[0]
+    daily = DailyService(database, Lexicon([Entry("pomme", 12, (Analysis("pomme", "NOM"),))]), clock=lambda: now)
+    long_words = [f"a{letter}{'b' * 22}" for letter in ascii_lowercase[:25 if extra_long_proposal else 24]]
+    # Cette graphie accentuée ne crée aucun essai supplémentaire.
+    long_words.append("à" + long_words[0][1:])
+    lexicon = Lexicon([
+        Entry("bac", 12, (Analysis("bac", "NOM"),)),
+        *(Entry(f"b{letter}c", 1, (Analysis(f"b{letter}c", "SIG"),)) for letter in ascii_lowercase[1:25]),
+        *(Entry(word, 12, (Analysis(word, "NOM"),)) for word in long_words),
+    ])
+    weekend = WeekendService(daily, lexicon, clock=lambda: now)
+    monkeypatch.setattr("motus.weekend.choice", lambda items: items[-1])
+
+    board = await weekend.open(10)
+    assert board.rules.length == selected_length
+    if not extra_long_proposal:
+        played = await weekend.play(10, WEEK, "BYC", seen=0)
+        assert played.attempts[0].word == "BYC"
 
 
 @pytest.mark.asyncio
@@ -154,6 +183,53 @@ async def test_weekend_points_follow_place_with_ties(services):
         (40, 1, 15), (20, 2, 12), (30, 2, 12), (10, 4, 6), (50, 4, 6),
     ]
     assert not (await weekend.open(30)).score_provisional
+
+
+@pytest.mark.asyncio
+async def test_public_weekend_ranking_updates_and_publishes_final_once(services):
+    daily, weekend, _, clock = services
+    clock[0] += timedelta(seconds=1)
+    async with daily.database.transaction() as connection:
+        await connection.execute("INSERT INTO motus_panels (guild_id,channel_id,message_id) VALUES ('1','10','100')")
+    client = Mock(spec=discord.Client)
+    channels = {number: Mock(spec=discord.PartialMessageable) for number in (10, 20)}
+    for channel in channels.values():
+        channel.send.return_value = SimpleNamespace(id=500)
+    client.get_partial_messageable.side_effect = channels.__getitem__
+    publisher = WeekendRankingPosts(client, daily.database)
+
+    await weekend.open(40)
+    await weekend.play(40, WEEK, "MUR", seen=0, guild_id=2, channel_id=20)
+    await publisher.sync(clock[0])
+    assert all(channel.send.await_count == 0 for channel in channels.values())
+
+    for player in (10, 20):
+        await weekend.open(player)
+        await weekend.play(player, WEEK, "AGE", seen=0, guild_id=1, channel_id=11)
+    await weekend.open(30)
+    for seen in range(4):
+        await weekend.play(30, WEEK, "MUR", seen=seen, guild_id=2, channel_id=21)
+    await publisher.sync(clock[0])
+    await publisher.sync(clock[0])
+    for channel in channels.values():
+        channel.send.assert_awaited_once()
+        payload = channel.send.await_args.kwargs
+        card = payload["embed"]
+        assert card.title == "Classement du week-end · 05/12/2026"
+        assert [field.name for field in card.fields] == ["#1 · 1/4 essais", "#1 · 1/4 essais", "#3 · 4/4 essais · Non trouvé"]
+        assert all("AGE" not in field.value and "MUR" not in field.value for field in card.fields)
+        assert payload["allowed_mentions"].users is False
+
+    clock[0] = weekend_window(WEEK)[1]
+    restarted = WeekendRankingPosts(client, daily.database)
+    await restarted.sync(clock[0])
+    await restarted.sync(clock[0] + timedelta(seconds=3))
+    for channel in channels.values():
+        assert channel.send.await_count == 2
+        card = channel.send.await_args.kwargs["embed"]
+        assert card.title.endswith("· Final")
+        assert card.fields[-1].name == "#3 · 1/4 essais · Non trouvé"
+        assert card.fields[-1].value.startswith("<@40>\n")
 
 
 @pytest.mark.asyncio

@@ -25,6 +25,7 @@ from .training import TrainingService
 from .training_discord import training_command
 from .weekend import WeekendError, WeekendService
 from .weekend_discord import WeekendButton, announce_weekend, weekend_command
+from .weekend_ranking_discord import WeekendRankingPosts, weekend_ranking_command
 from .weekly import WeeklySummaryService
 from .weekly_ranking_discord import PublicWeeklyRankingButton, WeeklyRankingPosts, weekly_ranking_command
 from .weekly_summary_discord import send_weekly_summaries
@@ -58,6 +59,7 @@ class MotusBot(discord.Client):
         self.duel_ui = DuelDiscord(self, duels)
         results = ResultsService(daily)
         self.ranking_posts = DailyRankingPosts(self, daily.database, results)
+        self.weekend_ranking_posts = WeekendRankingPosts(self, daily.database)
         self.weekly_ranking_posts = WeeklyRankingPosts(self, daily.database, results)
         history = HistoryService(daily.database, results, training, duels)
         profiles = ProfileService(daily.database)
@@ -74,6 +76,7 @@ class MotusBot(discord.Client):
         self.tree.add_command(duel_commands(self.duel_ui))
         self.tree.add_command(word_votes_command(self.word_votes))
         self.tree.add_command(weekend_command(self.weekend))
+        self.tree.add_command(weekend_ranking_command(self.database))
         for command in feedback_commands(feedback_channel_id):
             self.tree.add_command(command)
 
@@ -127,10 +130,12 @@ class MotusBot(discord.Client):
 
     @tasks.loop(seconds=3)
     async def _ranking_updates(self) -> None:
-        try:
-            await self.ranking_posts.sync(datetime.now(UTC))
-        except OperationalError:
-            logger.exception("Impossible de synchroniser les classements publics avec SQLite.")
+        now = datetime.now(UTC)
+        for publisher in (self.ranking_posts, self.weekend_ranking_posts):
+            try:
+                await publisher.sync(now)
+            except OperationalError:
+                logger.exception("Impossible de synchroniser les classements publics avec SQLite.")
 
     @tasks.loop(minutes=1)
     async def _daily_announcements(self) -> None:

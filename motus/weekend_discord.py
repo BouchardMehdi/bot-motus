@@ -147,7 +147,10 @@ class WeekendGuess(discord.ui.Modal):
         await interaction.response.defer()
         view = self.grid
         try:
-            board = await view.service.play(interaction.user.id, view.board.week, self.word.value, seen=len(view.board.attempts))
+            board = await view.service.play(
+                interaction.user.id, view.board.week, self.word.value, seen=len(view.board.attempts),
+                guild_id=interaction.guild_id, channel_id=interaction.channel_id,
+            )
         except (WeekendError, DailyGameError, InvalidWordError) as error:
             await interaction.followup.send(str(error), ephemeral=True)
         except OperationalError:
