@@ -12,7 +12,7 @@ from discord import app_commands
 from . import announcement_health
 from .database import Database
 from .grid_tiles import GridTiles, tiles_for
-from .ranking_discord import ranking_cards, ranking_grid, send_ranking_cards
+from .ranking_discord import ranking_cards, ranking_duration, ranking_grid, send_ranking_cards
 from .weekend import PARIS, WeekendError, WeekendRanking, week_start, weekend_ranking, weekend_window
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,10 @@ def weekend_ranking_embeds(ranking: WeekendRanking, emojis: GridTiles | None = N
     for entry in ranking.entries:
         status = "" if entry.won else " · Non trouvé"
         name = f"#{entry.rank} · {len(entry.tiles)}/{rules.max_attempts} essais{status}"
-        value = ranking_grid(entry.player_id, entry.tiles, rules.word_length, rules.max_attempts, emojis)
+        footer = ""
+        if entry.won:
+            footer = f"*{ranking_duration(entry.duration)}*" if entry.duration is not None else "*Temps non enregistré*"
+        value = ranking_grid(entry.player_id, entry.tiles, rules.word_length, rules.max_attempts, emojis, footer=footer)
         fields.append((name, value))
     return ranking_cards(title, fields)
 

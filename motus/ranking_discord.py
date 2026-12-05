@@ -25,7 +25,7 @@ _DATABASE_ERROR = "Le classement est momentanément indisponible. Réessaie dans
 _FALLBACK_TILES = {"placed": "🟩", "present": "🟨", "absent": "◼️", "spare": "▪️"}
 
 
-def _duration_text(duration: timedelta) -> str:
+def ranking_duration(duration: timedelta) -> str:
     minutes, seconds = divmod(duration // timedelta(seconds=1), 60)
     return f"{minutes} min {seconds:02d} s" if minutes else f"{seconds} s"
 
@@ -37,7 +37,7 @@ def ranking_embeds(ranking: DailyRanking, emojis: GridTiles | None = None) -> li
     for entry in ranking.entries:
         status = " · Non trouvé" if entry.duration is None else ""
         name = f"#{entry.rank} · {entry.attempts}/{ranking.rows} essais{status}"
-        footer = f"*{_duration_text(entry.duration)}*" if entry.duration is not None else ""
+        footer = f"*{ranking_duration(entry.duration)}*" if entry.duration is not None else ""
         fields.append((name, ranking_grid(entry.player_id, entry.tiles, ranking.columns, ranking.rows, emojis, footer=footer)))
     return ranking_cards(title, fields, description=description)
 
