@@ -115,7 +115,7 @@ Les solutions et les propositions acceptent les pluriels, les féminins et les v
 
 Dans les nouvelles parties, `Œ` occupe deux cases (`O` et `E`) et `Æ` occupe deux cases (`A` et `E`), même en mode accents stricts. On peut saisir `CŒUR` ou `COEUR` pour jouer le même mot en cinq lettres. Une grille déjà créée conserve la longueur et le comptage d’origine.
 
-Pour départager deux victoires à nombre d’essais égal, le temps de résolution correspond à la durée entre la première ouverture de la grille et la bonne réponse. Ces deux instants sont déjà enregistrés dans `daily_games` (`started_at` et `finished_at`). Rouvrir une grille ne remet pas le compteur à zéro.
+Pour départager deux victoires à nombre d’essais égal, le chrono va du premier essai accepté à la bonne réponse. Ouvrir la grille ou saisir un mot refusé ne déclenche pas le chrono. Une victoire au premier essai prend donc 0 seconde. Les parties ayant déjà un essai avant la mise à jour gardent leur ancien chrono.
 
 Le changement de journée suit minuit à Paris. Au premier accès au quotidien ou à l’entraînement de la journée, Motus réserve le mot commun à tous les serveurs et expire les anciennes parties quotidiennes inachevées. Les anciens formulaires du quotidien sont immédiatement refusés après minuit. Les solutions ne se répètent pas avant épuisement du lexique éligible. La base enregistre les règles du jour et les horodatages en UTC.
 
@@ -133,7 +133,7 @@ Dans son propre `/profil`, le bouton **Bilan de la semaine** ouvre une carte pri
 
 ## Consulter les résultats, le classement et l’historique
 
-**`/classement`** ou **Consulter → Classement** affiche publiquement le classement du Mot du jour, tous serveurs confondus. Les joueurs qui ont trouvé le mot sont classés par nombre d’essais, puis par durée exacte depuis la première ouverture de la grille. Deux scores identiques partagent le même rang. Les joueurs ayant épuisé leurs essais se partagent la dernière place. À minuit, les joueurs qui ont fait au moins une proposition sans terminer les rejoignent. L’option **jour** de `/classement` permet de consulter une date passée.
+**`/classement`** ou **Consulter → Classement** affiche publiquement le classement du Mot du jour, tous serveurs confondus. Les joueurs qui ont trouvé le mot sont classés par nombre d’essais, puis par durée exacte depuis le premier essai accepté. Deux scores identiques partagent le même rang. Les joueurs ayant épuisé leurs essais se partagent la dernière place. À minuit, les joueurs qui ont fait au moins une proposition sans terminer les rejoignent. L’option **jour** de `/classement` permet de consulter une date passée.
 
 Le classement affiche la grille de chaque joueur dans l’ordre des rangs, y compris pour les parties sans victoire. Si Discord impose de répartir les grilles sur plusieurs messages, la suite est publiée automatiquement. Les cases des essais inutilisés restent sombres. Les lettres des propositions sont masquées dans le classement.
 
@@ -176,7 +176,7 @@ La longueur est tirée à partir de trois lettres, parmi celles pour lesquelles 
 
 Les gagnants du défi se partagent les places selon leur nombre d’essais. Ils gagnent **15, 12 ou 9 points** pour les trois premières places et **6 points** pour les suivantes. Toutes les victoires au même nombre d’essais rapportent le même score. Ces points alimentent le classement hebdomadaire de la semaine qui inclut le samedi du défi. La série du Mot du jour se calcule uniquement à partir des parties quotidiennes.
 
-**`/classement_weekend`** affiche publiquement le classement du défi, avec les mini-grilles sans lettres. Chaque victoire indique le temps écoulé entre la première ouverture de la grille et la bonne réponse, lorsque ces horaires ont été enregistrés. Le rang dépend du nombre d’essais. L’option **jour** permet de choisir une semaine passée. Motus publie automatiquement le classement dans le salon du panneau quand des joueurs terminent leur partie, puis à la clôture du défi, le lundi à minuit (heure de Paris). Sur un serveur sans panneau, le premier essai valide réserve le salon de publication. Les joueurs qui n’ont pas trouvé partagent la dernière place. Au classement final, il inclut aussi ceux qui ont proposé au moins un mot sans terminer.
+**`/classement_weekend`** affiche publiquement le classement du défi, avec les mini-grilles sans lettres. Chaque victoire indique le temps écoulé du premier essai accepté à la bonne réponse. Les parties ayant déjà un essai avant la mise à jour gardent leur ancien chrono s’il a été enregistré. Le rang dépend du nombre d’essais. L’option **jour** permet de choisir une semaine passée. Motus publie automatiquement le classement dans le salon du panneau quand des joueurs terminent leur partie, puis à la clôture du défi, le lundi à minuit (heure de Paris). Sur un serveur sans panneau, le premier essai valide réserve le salon de publication. Les joueurs qui n’ont pas trouvé partagent la dernière place. Au classement final, il inclut aussi ceux qui ont proposé au moins un mot sans terminer.
 
 ## Jouer en entraînement
 

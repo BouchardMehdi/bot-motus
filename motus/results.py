@@ -116,7 +116,8 @@ class ResultsService:
         async with (nullcontext(snapshot) if snapshot is not None else self._database.connect()) as connection:
             rows = await connection.execute_fetchall(
                 """SELECT puzzle.id, puzzle.solution, puzzle.word_length, puzzle.max_attempts,
-                     puzzle.ignore_accents, puzzle.expand_ligatures, game.user_id, game.started_at, game.finished_at, game.status,
+                     puzzle.ignore_accents, puzzle.expand_ligatures, game.user_id, game.finished_at, game.status,
+                    COALESCE(game.first_attempt_at, game.started_at) AS timer_started_at,
                     (SELECT COUNT(*) FROM daily_attempts WHERE day_id = game.day_id AND user_id = game.user_id) AS attempts
                 FROM daily_words AS puzzle JOIN daily_games AS game ON game.day_id = puzzle.id
                  WHERE puzzle.day = ? AND (

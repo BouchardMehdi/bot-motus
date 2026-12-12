@@ -58,7 +58,8 @@ async def weekend_results(
 ) -> list[Row]:
     return await connection.execute_fetchall(
         """WITH games AS (
-            SELECT game.user_id, game.status, game.score, game.started_at, game.finished_at,
+            SELECT game.user_id, game.status, game.score, game.finished_at,
+                COALESCE(game.first_attempt_at, game.started_at) AS timer_started_at,
                 (SELECT count(*) FROM weekend_attempts WHERE week=game.week AND user_id=game.user_id) AS attempts
             FROM weekend_games AS game WHERE game.week=:week
         ), winners AS (
@@ -152,8 +153,8 @@ async def weekend_ranking(connection: Connection, now: datetime, week: date | No
         status = GameStatus(row["status"])
         game = Game.restore(puzzle["solution"], rules, words[row["user_id"]], status=status)
         duration = None
-        if status is GameStatus.WON and row["started_at"] is not None and row["finished_at"] is not None:
-            duration = datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"])
+        if status is GameStatus.WON and row["timer_started_at"] is not None and row["finished_at"] is not None:
+            duration = datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["timer_started_at"])
         entries.append(WeekendRankingEntry(
             int(row["user_id"]), row["place"] or last_place, status is GameStatus.WON,
             tuple(attempt.tiles for attempt in game.attempts), duration,
@@ -290,9 +291,11 @@ class WeekendService:
             await connection.execute("INSERT INTO weekend_attempts VALUES (?,?,?,?)", (*keys, seen + 1, attempt.word))
             score = rules.legacy_points(seen + 1) if week < POSITION_SCORING_FROM and game.status is GameStatus.WON else 0
             finished = game.status is not GameStatus.IN_PROGRESS
+            timestamp = now.isoformat()
             updated, = await connection.execute_fetchall(
-                "UPDATE weekend_games SET status=?, score=?, finished_at=? WHERE week=? AND user_id=? RETURNING *",
-                (game.status.value, score, now.isoformat() if finished else None, *keys),
+                """UPDATE weekend_games SET status=?, score=?, finished_at=?, first_attempt_at=COALESCE(first_attempt_at, ?)
+                WHERE week=? AND user_id=? RETURNING *""",
+                (game.status.value, score, timestamp if finished else None, timestamp if seen == 0 else None, *keys),
             )
             if seen == 0 or finished:
                 await connection.execute(

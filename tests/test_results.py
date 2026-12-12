@@ -41,24 +41,26 @@ async def test_daily_ranking_orders_by_attempts_then_elapsed_time_and_ignores_un
     clock[0] = started + timedelta(seconds=40)
     fast = await daily.open(202)
     await daily.open(303)
+    for player in (101, 202, 303):
+        await daily.play(player, "TABLE", day=fast.day, attempts_seen=0)
     clock[0] += timedelta(seconds=9)
-    assert (await daily.play(202, "POMME", day=fast.day, attempts_seen=0)).status is GameStatus.WON
-    assert (await daily.play(303, "POMME", day=fast.day, attempts_seen=0)).status is GameStatus.WON
-    await play(daily, 404, "TABLE", "POMME")
+    assert (await daily.play(202, "POMME", day=fast.day, attempts_seen=1)).status is GameStatus.WON
+    assert (await daily.play(303, "POMME", day=fast.day, attempts_seen=1)).status is GameStatus.WON
+    await play(daily, 404, "TABLE", "TABLE", "POMME")
     await play(daily, 505, *("TABLE",) * 7)
-    clock[0] = started + timedelta(seconds=100)
+    clock[0] = started + timedelta(seconds=140)
     await daily.open(101)
-    assert (await daily.play(101, "POMME", day=slow.day, attempts_seen=0)).status is GameStatus.WON
+    assert (await daily.play(101, "POMME", day=slow.day, attempts_seen=1)).status is GameStatus.WON
     assert await daily.open(999) == pending
 
     page = await results.ranking()
     assert [(entry.player_id, entry.rank, entry.attempts, entry.duration) for entry in page.entries] == [
-        (202, 1, 1, timedelta(seconds=9)), (303, 1, 1, timedelta(seconds=9)),
-        (101, 3, 1, timedelta(seconds=100)), (404, 4, 2, timedelta(0)), (505, 5, 7, None),
+        (202, 1, 2, timedelta(seconds=9)), (303, 1, 2, timedelta(seconds=9)),
+        (101, 3, 2, timedelta(seconds=100)), (404, 4, 3, timedelta(0)), (505, 5, 7, None),
     ]
     assert page.columns == 5 and page.rows == 7
-    assert page.entries[0].tiles == ((Tile.CORRECT,) * 5,)
-    assert page.entries[3].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,), (Tile.CORRECT,) * 5)
+    assert page.entries[0].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,), (Tile.CORRECT,) * 5)
+    assert page.entries[3].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,),) * 2 + ((Tile.CORRECT,) * 5,)
     assert page.entries[4].tiles == ((Tile.ABSENT,) * 4 + (Tile.CORRECT,),) * 7
     assert (await results.ranking(slow.day)).entries == page.entries
     with pytest.raises(ResultsError, match="pas encore commencé"):
@@ -139,12 +141,14 @@ async def test_weekly_daily_points_use_attempts_then_exact_duration_and_share_ti
     daily, results, clock = services
     clock[0] = datetime(2026, 11, 30, 12, tzinfo=UTC)
     for player, elapsed, guesses in (
-        (404, 5, ("TABLE", "POMME")), (303, 4, ("POMME",)), (202, 2, ("POMME",)),
-        (101, 2, ("POMME",)), (505, 6, ("TABLE",) * 7),
+        (404, 5, ("TABLE", "TABLE", "POMME")), (303, 4, ("TABLE", "POMME")), (202, 2, ("TABLE", "POMME")),
+        (101, 2, ("TABLE", "POMME")), (505, 6, ("TABLE",) * 7),
     ):
         board = await daily.open(player)
-        clock[0] += timedelta(seconds=elapsed)
+        clock[0] += timedelta(seconds=10)
         for seen, word in enumerate(guesses):
+            if seen == 1:
+                clock[0] += timedelta(seconds=elapsed)
             await daily.play(player, word, day=board.day, attempts_seen=seen)
         if player == 202:
             ranking = await results.weekly_ranking()
@@ -162,8 +166,9 @@ async def test_closed_rankings_find_last_player_beyond_the_first_page(services):
     clock[0] = datetime(2026, 11, 29, 22, 50, tzinfo=UTC)
     for player in range(1, 10):
         board = await daily.open(player)
+        await daily.play(player, "TABLE", day=board.day, attempts_seen=0)
         clock[0] += timedelta(seconds=player)
-        await daily.play(player, "POMME", day=board.day, attempts_seen=0)
+        await daily.play(player, "POMME", day=board.day, attempts_seen=1)
 
     for current in (await results.ranking(), await results.weekly_ranking()):
         assert not current.closed and current.first_player_id is None and current.last_player_id is None

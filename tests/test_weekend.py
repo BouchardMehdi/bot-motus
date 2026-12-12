@@ -205,10 +205,12 @@ async def test_public_weekend_ranking_updates_and_publishes_final_once(services)
 
     for player, seconds in ((10, 65), (20, 8)):
         await weekend.open(player)
+        clock[0] += timedelta(seconds=10)
+        await weekend.play(player, WEEK, "MUR", seen=0, guild_id=1, channel_id=11)
         clock[0] += timedelta(seconds=3)
         await weekend.open(player)
         clock[0] += timedelta(seconds=seconds - 3)
-        await weekend.play(player, WEEK, "AGE", seen=0, guild_id=1, channel_id=11)
+        await weekend.play(player, WEEK, "AGE", seen=1, guild_id=1, channel_id=11)
     await weekend.open(30)
     for seen in range(4):
         await weekend.play(30, WEEK, "MUR", seen=seen, guild_id=2, channel_id=21)
@@ -219,7 +221,7 @@ async def test_public_weekend_ranking_updates_and_publishes_final_once(services)
         payload = channel.send.await_args.kwargs
         card = payload["embed"]
         assert card.title == "Classement du week-end · 05/12/2026"
-        assert [field.name for field in card.fields] == ["#1 · 1/4 essais", "#1 · 1/4 essais", "#3 · 4/4 essais · Non trouvé"]
+        assert [field.name for field in card.fields] == ["#1 · 2/4 essais", "#1 · 2/4 essais", "#3 · 4/4 essais · Non trouvé"]
         assert card.fields[0].value.endswith("\n*1 min 05 s*")
         assert card.fields[1].value.endswith("\n*8 s*")
         assert all("AGE" not in field.value and "MUR" not in field.value for field in card.fields)
@@ -243,10 +245,14 @@ async def test_weekend_victory_without_a_saved_start_still_appears_without_a_dur
     daily, weekend, _, clock = services
     clock[0] += timedelta(seconds=1)
     await weekend.open(10)
+    await weekend.play(10, WEEK, "MUR", seen=0)
     async with daily.database.transaction() as connection:
-        await connection.execute("UPDATE weekend_games SET started_at = NULL WHERE week = ? AND user_id = '10'", (WEEK.isoformat(),))
+        await connection.execute(
+            "UPDATE weekend_games SET started_at = NULL, first_attempt_at = NULL WHERE week = ? AND user_id = '10'",
+            (WEEK.isoformat(),),
+        )
     clock[0] += timedelta(minutes=5)
-    await weekend.play(10, WEEK, "AGE", seen=0)
+    await weekend.play(10, WEEK, "AGE", seen=1)
 
     async with daily.database.connect() as connection:
         ranking = await weekend_ranking(connection, clock[0], WEEK)

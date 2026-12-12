@@ -26,7 +26,7 @@ def position_points(rank: int | None, scale: tuple[int, ...]) -> int:
 
 def daily_standings(rows: Iterable[Row]) -> Iterator[tuple[int, int, int, timedelta]]:
     scores = sorted((
-        row["attempts"], datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"]),
+        row["attempts"], datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["timer_started_at"]),
         int(row["user_id"]),
     ) for row in rows)
     previous_score = None

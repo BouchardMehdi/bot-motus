@@ -29,7 +29,8 @@ async def weekly_games(
     next_week = week + timedelta(days=7)
     by_place = week >= POSITION_SCORING_FROM
     daily = await connection.execute_fetchall(
-        """SELECT game.user_id, puzzle.day, game.status, game.started_at, game.finished_at,
+        """SELECT game.user_id, puzzle.day, game.status, game.finished_at,
+            COALESCE(game.first_attempt_at, game.started_at) AS timer_started_at,
             (SELECT count(*) FROM daily_attempts WHERE day_id=game.day_id AND user_id=game.user_id) AS attempts
         FROM daily_games AS game JOIN daily_words AS puzzle ON puzzle.id=game.day_id
         WHERE puzzle.day >= :week AND puzzle.day < :end AND game.status IN ('won','lost')
