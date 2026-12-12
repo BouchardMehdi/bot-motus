@@ -61,8 +61,8 @@ async def weekly_games(
         weekly.append(WeeklyGame(player, day, status, attempts, points))
     weekend = await weekend_results(connection, week, closed=today >= next_week, user=user)
     weekly.extend(
-        WeeklyGame(int(row["user_id"]), None, GameStatus(row["status"]), row["attempts"], weekend_points(week, row))
-        for row in weekend
+        WeeklyGame(result.player_id, None, result.status, result.attempts, weekend_points(week, result))
+        for result in weekend
     )
     return weekly
 

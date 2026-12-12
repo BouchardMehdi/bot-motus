@@ -33,7 +33,8 @@ def weekend_rules(board: WeekendBoard) -> str:
              ("Noms propres", rules.proper), ("Verbes conjugués", rules.conjugated))
     if board.week >= POSITION_SCORING_FROM:
         first, second, third, others = WEEKLY_WEEKEND_POINTS
-        points = f"Classement par essais · **{first}, {second}, {third} points** aux trois premières places · **{others}** aux autres gagnants."
+        order = "Essais, puis temps" if board.rank_by_time else "Classement par essais"
+        points = f"{order} · **{first}, {second}, {third} points** aux trois premières places · **{others}** aux autres gagnants."
     else:
         points = f"Jusqu’à **{rules.legacy_points(1)} points** pour le classement hebdomadaire."
     return (
