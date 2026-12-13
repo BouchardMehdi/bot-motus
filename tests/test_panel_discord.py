@@ -7,9 +7,11 @@ import pytest
 
 from motus.daily import PARIS, DailyBoard, DailyService
 from motus.database import Database
+from motus.dictionary_discord import DictionaryMode, DictionarySearch, dictionary_command
 from motus.duel_discord import DuelDiscord
 from motus.game import DAILY_RULES, GameRules, GameStatus
 from motus.history import HistoryService
+from motus.lexicon import Analysis, Entry, Lexicon
 from motus.panel_discord import ConsultView, MotusPanelButton, PanelDiscord, game_panel, help_command, rules_command
 from motus.profile import ProfileService
 from motus.results import DailyRanking, RankedPlayer, ResultsPage, ResultsService
@@ -58,6 +60,63 @@ def interaction_for(user=123, *, admin=False):
     interaction.edit_original_response = AsyncMock()
     interaction.response = Mock(spec=discord.InteractionResponse)
     return interaction
+
+
+@pytest.mark.asyncio
+async def test_consult_opens_private_dictionary_search_with_filters():
+    ui = make_panel()
+    ui.daily.lexicon = Lexicon([
+        Entry("règle", 1, (Analysis("règle", "NOM"),)),
+        Entry("réglé", 1, (Analysis("régler", "VER", verb_forms=("par:pas:",)),)),
+        Entry("réagi", 1, (Analysis("réagir", "VER", verb_forms=("par:pas:",)),)),
+        Entry("regret", 1, (Analysis("regret", "NOM"),)),
+    ])
+    interaction = interaction_for()
+    view = ConsultView(ui, interaction.user.id)
+    view.select._values = ["dictionary"]
+
+    await view.select.callback(interaction)
+
+    modal, = interaction.response.send_modal.await_args.args
+    assert isinstance(modal, DictionarySearch)
+    assert "disabled" not in modal.to_components()[1]["component"]
+    modal.prefix._value = "ré"
+    modal.length._value = "5"
+    modal.mode._values = ["daily"]
+    await modal.on_submit(interaction)
+    reply = interaction.response.send_message.await_args.kwargs
+    assert reply["ephemeral"]
+    assert reply["view"].words == ("règle", "réglé")
+
+
+@pytest.mark.asyncio
+async def test_dictionary_command_paginates_and_completes_only_words_matching_filters():
+    words = [f"re{letter}ba" for letter in "abcdefghijklmnopqrstuvwxyz"]
+    lexicon = Lexicon([
+        *(Entry(word, 1, (Analysis(word, "NOM"),)) for word in words),
+        Entry("réagi", 1, (Analysis("réagir", "VER", verb_forms=("par:pas:",)),)),
+        Entry("regret", 1, (Analysis("regret", "NOM"),)),
+    ])
+    interaction = interaction_for()
+    interaction.response.is_done.return_value = False
+    interaction.namespace = SimpleNamespace(mode="daily", longueur=5, mot="ré")
+    command = dictionary_command(lexicon)
+    await command._invoke_autocomplete(interaction, "mot", interaction.namespace)
+    choices, = interaction.response.autocomplete.await_args.args
+    assert [choice.value for choice in choices] == words[:25]
+    interaction.namespace = SimpleNamespace(mode=None, longueur=None, mot="ré")
+    await command._invoke_autocomplete(interaction, "mot", interaction.namespace)
+    choices, = interaction.response.autocomplete.await_args.args
+    assert "réagi" in [choice.value for choice in choices]
+
+    await command.callback(interaction, "ré", DictionaryMode.DAILY, 5)
+    view = interaction.response.send_message.await_args.kwargs["view"]
+    assert view.previous.disabled and not view.next_page.disabled
+    assert view.words == tuple(words)
+    await view.next_page.callback(interaction)
+    reply = interaction.response.edit_message.await_args.kwargs
+    assert words[-1] in reply["embed"].description
+    assert view.next_page.disabled and not view.previous.disabled
 
 
 @pytest.mark.asyncio

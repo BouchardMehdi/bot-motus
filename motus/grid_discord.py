@@ -15,6 +15,13 @@ OLDER_ATTEMPTS = "← Page d’essais"
 NEWER_ATTEMPTS = "Page d’essais →"
 
 
+class ModalSelect(discord.ui.Select):
+    def to_component_dict(self) -> dict:
+        payload = super().to_component_dict()
+        payload.pop("disabled", None)
+        return payload
+
+
 def attempt_page_footer(page: int, last_page: int, first: int, count: int) -> str:
     if not last_page:
         return ""

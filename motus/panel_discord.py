@@ -12,6 +12,7 @@ from discord import app_commands
 from . import admin_journal, announcement_health
 from .daily import PARIS, DailyService
 from .daily_discord import check_owner, open_daily
+from .dictionary_discord import DictionarySearch
 from .duel_discord import DuelDiscord
 from .history import HistoryService
 from .history_discord import show_history
@@ -141,7 +142,7 @@ class PanelDiscord:
             "**Mot du jour** · Un nouveau mot chaque jour.\n"
             "**Défi du week-end** · Un mot bonus du samedi à 14 h au lundi à 0 h, heure de Paris.\n"
             "**Entraînement** et **Duel** · Joue en solo ou avec d’autres joueurs.\n"
-            "**Consulter** · Profil, bilan privé, classements, historique et règles."
+            "**Consulter** · Profil, bilan privé, classements, historique, dictionnaire et règles."
         ))
         target = self.client.get_partial_messageable(channel)
         today = datetime.now(PARIS).date().isoformat()
@@ -244,6 +245,7 @@ class ConsultView(discord.ui.View):
         discord.SelectOption(label="Classement", value="ranking"),
         discord.SelectOption(label="Classement hebdomadaire", value="weekly_ranking"),
         discord.SelectOption(label="Historique", value="history"), discord.SelectOption(label="Règles", value="rules"),
+        discord.SelectOption(label="Dictionnaire", value="dictionary"),
     ])
     async def select(self, interaction: discord.Interaction, menu: discord.ui.Select) -> None:
         action = menu.values[0] if menu.values else None
@@ -261,6 +263,8 @@ class ConsultView(discord.ui.View):
             await show_history(interaction, self.ui.history)
         elif action == "rules":
             await _show_rules(interaction)
+        elif action == "dictionary":
+            await interaction.response.send_modal(DictionarySearch(self.ui.daily.lexicon))
         else:
             await interaction.response.send_message("Choisis une option dans le menu.", ephemeral=True)
 
@@ -293,7 +297,8 @@ def help_command(ui: PanelDiscord) -> app_commands.Command:
             "**Jouer à Motus** · `/motus` pour le Mot du jour, `/weekend` pour le défi du samedi, "
             "`/entrainement` pour jouer en solo et `/duel creer` pour inviter d’autres joueurs.\n"
             "**Consulter** · `/profil` pour tes stats et ton **Bilan de la semaine**, `/resultats` et `/historique` "
-            "pour revoir les grilles, `/classement` et `/classement_hebdo` pour les scores.\n"
+            "pour revoir les grilles, `/classement` et `/classement_hebdo` pour les scores, "
+            "`/dictionnaire` pour chercher des mots.\n"
             "**Régler tes grilles de duel** · `/duel partage` pour choisir ce que les autres peuvent voir après tes duels.\n"
             "**Règles et retours** · `/regles`, `/votes_mots`, `/suggestion` et `/signalement`."
         )

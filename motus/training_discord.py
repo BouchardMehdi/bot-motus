@@ -10,7 +10,9 @@ from discord import app_commands
 
 from .daily_discord import check_owner
 from .game import GameRules, GameStatus, InvalidWordError
-from .grid_discord import NEWER_ATTEMPTS, OLDER_ATTEMPTS, GameView, attempt_page_footer, attempt_text, game_card, keyboard_text
+from .grid_discord import (
+    NEWER_ATTEMPTS, OLDER_ATTEMPTS, GameView, ModalSelect, attempt_page_footer, attempt_text, game_card, keyboard_text,
+)
 from .grid_tiles import GridTiles, tiles_for
 from .word_votes_discord import ReportWordButton
 from .training import (
@@ -196,13 +198,6 @@ class TrainingSetupView(discord.ui.View):
         await interaction.response.send_modal(TrainingSetupModal(self.service, self.owner))
 
 
-class _ModalSelect(discord.ui.Select):
-    def to_component_dict(self) -> dict:
-        payload = super().to_component_dict()
-        payload.pop("disabled", None)
-        return payload
-
-
 class TrainingSetupModal(discord.ui.Modal):
     def __init__(self, service: TrainingService, owner: int) -> None:
         super().__init__(title="Nouvel entraînement", timeout=900)
@@ -210,11 +205,11 @@ class TrainingSetupModal(discord.ui.Modal):
         self.owner = owner
         self.length = discord.ui.TextInput(default="5", max_length=2)
         self.limit = discord.ui.TextInput(default="7", max_length=2)
-        self.difficulty = _ModalSelect(options=[
+        self.difficulty = ModalSelect(options=[
             discord.SelectOption(label=label, value=difficulty.value, default=difficulty is Difficulty.ALL)
             for difficulty, label in _DIFFICULTY.items()
         ])
-        self.traits = _ModalSelect(min_values=0, max_values=5, required=False, options=[
+        self.traits = ModalSelect(min_values=0, max_values=5, required=False, options=[
             discord.SelectOption(label=label, value=value, default=default)
             for label, value, default in (
                 ("Conjugaisons", "conjugated", False), ("Pluriels", "plurals", True),
