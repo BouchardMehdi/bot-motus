@@ -10,11 +10,14 @@ import pytest_asyncio
 
 from motus.daily import DailyService
 from motus.database import Database
-from motus.game import Attempt, GameStatus, Tile
-from motus.grid_tiles import LETTERS, STATES, GridTiles, tile_name
+from motus.game import Attempt, GameRules, GameStatus, Tile
+from motus.grid_tiles import LETTERS, RANKING_TILES, STATES, GridTiles, tile_name
 from motus.lexicon import Analysis, Entry, Lexicon
 from motus.results import ResultsService
-from motus.weekend import WeekendBoard, WeekendError, WeekendRules, WeekendService, weekend_ranking, weekend_window
+from motus.weekend import (
+    WeekendBoard, WeekendError, WeekendRanking, WeekendRankingEntry, WeekendRules, WeekendService,
+    weekend_ranking, weekend_window,
+)
 from motus.weekend_discord import WeekendGrid, announce_weekend, weekend_command
 from motus.weekend_ranking_discord import WeekendRankingPosts, weekend_ranking_embeds
 from motus.weekly import ModeSummary, WeeklySummaryService, summary_release
@@ -116,6 +119,45 @@ async def test_weekend_requires_25_distinct_playable_proposals(tmp_path, monkeyp
     if not extra_long_proposal:
         played = await weekend.play(10, WEEK, "BYC", seen=0)
         assert played.attempts[0].word == "BYC"
+
+
+@pytest.mark.parametrize(("width", "attempts", "cards_per_player"), [(5, 7, 0), (18, 9, 1), (25, 9, 2)])
+def test_weekend_ranking_uses_daily_tiles_in_compact_and_wide_cards(width, attempts, cards_per_player):
+    emojis = GridTiles(
+        discord.PartialEmoji(name=name, id=18_000_000_000_000_000_000 + index)
+        for index, name in enumerate(RANKING_TILES.values())
+    )
+    tried = (Tile.PRESENT, Tile.ABSENT) + (Tile.CORRECT,) * (width - 2)
+    entries = tuple(
+        WeekendRankingEntry(player, rank, True, (tried, (Tile.CORRECT,) * width), timedelta(seconds=61 + rank))
+        for rank, player in enumerate((10, 20), start=1)
+    )
+    cards = weekend_ranking_embeds(WeekendRanking(WEEK, GameRules(width, attempts), False, entries), emojis)
+
+    if cards_per_player:
+        assert len(cards) == 2 * cards_per_player
+        player_values = []
+        for index, entry in enumerate(entries):
+            player_cards = cards[index * cards_per_player:(index + 1) * cards_per_player]
+            assert all(f"<@{entry.player_id}>" in card.description for card in player_cards)
+            assert all(not field.inline for card in player_cards for field in card.fields)
+            player_values.append("\n".join(
+                "\n".join([card.description, *(field.value for field in card.fields)]) for card in player_cards
+            ))
+    else:
+        card, = cards
+        assert len(card.fields) == 2 and all(field.inline for field in card.fields)
+        player_values = [field.value for field in card.fields]
+
+    for value, entry in zip(player_values, entries, strict=True):
+        assert f"<@{entry.player_id}>" in value and f"*1 min 0{1 + entry.rank} s*" in value
+        rows = [line for line in value.splitlines() if line.startswith("<:")]
+        assert len(rows) == attempts and all(row.count("<:") == width for row in rows)
+        assert rows[0].count("<:mty:") == rows[0].count("<:mta:") == 1
+        assert rows[1].count("<:mtg:") == width
+        assert all(row.count("<:mts:") == width for row in rows[2:])
+    assert all(len(card) <= 6000 and len(card.description or "") <= 4096 for card in cards)
+    assert all(len(field.value) <= 1024 for card in cards for field in card.fields)
 
 
 @pytest.mark.asyncio

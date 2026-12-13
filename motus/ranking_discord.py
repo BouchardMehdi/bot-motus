@@ -23,6 +23,7 @@ from .results import DailyRanking, ResultsError, ResultsService
 logger = logging.getLogger(__name__)
 _DATABASE_ERROR = "Le classement est momentanément indisponible. Réessaie dans un instant."
 _FALLBACK_TILES = {"placed": "🟩", "present": "🟨", "absent": "◼️", "spare": "▪️"}
+RANKING_COLOR = 0x2D9069
 
 
 def ranking_duration(duration: timedelta) -> str:
@@ -43,11 +44,11 @@ def ranking_embeds(ranking: DailyRanking, emojis: GridTiles | None = None) -> li
 
 
 def ranking_cards(title: str, fields: list[tuple[str, str]], *, description: str = "") -> list[discord.Embed]:
-    embed = discord.Embed(title=title, color=0x2D9069, description=(description or None) if fields else "Aucune partie à classer.")
+    embed = discord.Embed(title=title, color=RANKING_COLOR, description=(description or None) if fields else "Aucune partie à classer.")
     cards = [embed]
     for name, value in fields:
         if len(embed.fields) >= 25 or len(embed) + len(name) + len(value) > 6000:
-            embed = discord.Embed(title=f"{title} · Suite", color=0x2D9069)
+            embed = discord.Embed(title=f"{title} · Suite", color=RANKING_COLOR)
             cards.append(embed)
         embed.add_field(name=name, value=value, inline=True)
     return cards
@@ -63,15 +64,16 @@ def _ranking_colors(emojis: GridTiles | None) -> dict[str, str]:
 
 def ranking_grid(
     player_id: int, tiles: tuple[tuple[Tile, ...], ...], columns: int, row_count: int,
-    emojis: GridTiles | None, *, footer: str = "",
+    emojis: GridTiles | None, *, footer: str = "", field_limit: int | None = 1024, cell_separator: str = "",
 ) -> str:
     def render(colors: dict[str, str]) -> str:
-        rows = ["".join(colors[STATES[tile]] for tile in row) for row in tiles]
-        rows.extend([colors["spare"] * columns] * (row_count - len(rows)))
+        rows = [cell_separator.join(colors[STATES[tile]] for tile in row) for row in tiles]
+        spare_row = cell_separator.join([colors["spare"]] * columns)
+        rows.extend([spare_row] * (row_count - len(rows)))
         return "\n".join((f"<@{player_id}>", *rows, *((footer,) if footer else ())))
 
     content = render(_ranking_colors(emojis))
-    return content if len(content) <= 1024 else render(_FALLBACK_TILES)
+    return content if field_limit is None or len(content) <= field_limit else render(_FALLBACK_TILES)
 
 
 async def send_ranking_cards(channel: discord.PartialMessageable, cards: Iterable[discord.Embed], nonce_key: str) -> int:
