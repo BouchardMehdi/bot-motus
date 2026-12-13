@@ -293,7 +293,9 @@ async def test_addition_requires_a_majority_and_respects_proper_nouns(services):
     modal.word._value = "Pâris"
     modal.category._values = [WordCategory.PROPER_NOUN.value]
     await modal.on_submit(interaction)
-    interaction.response.send_message.assert_awaited_once_with("Ce mot est déjà dans le dictionnaire.", ephemeral=True)
+    interaction.response.send_message.assert_awaited_once_with(
+        "Ce mot est déjà dans le dictionnaire avec cet usage.", ephemeral=True,
+    )
 
 
 @pytest.mark.asyncio
@@ -316,8 +318,45 @@ async def test_word_proposal_modal_submits_with_only_the_two_required_fields(ser
 
     interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
     proposal, = (await votes.pending()).opening
-    assert (proposal["word"], proposal["lemma"], proposal["category"]) == ("lampe", "lampe", "NOM")
+    assert (proposal["word"], proposal["lemma"], proposal["category"]) == ("lampe", "", "NOM")
     assert proposal["gender"] == proposal["grammatical_number"] == ""
+
+
+@pytest.mark.asyncio
+async def test_word_addition_checks_grammatical_usage_instead_of_spelling_alone(services):
+    daily, _, _, lexicon, now = services
+    lexicon.add_entries([
+        Entry("niche", 1, (Analysis("nicher", "VER", verb_forms=("ind:pre:3",)),)),
+        Entry("porte", 1, (Analysis("porte", "NOM", "f", "s"),)),
+        Entry("souris", 1, (Analysis("souris", "NOM", "f", "i"),)),
+        Entry("artiste", 1, (Analysis("artiste", "NOM", "e", "s"),)),
+    ])
+    votes = WordVotes(daily, clock=lambda: now[0])
+    assert lexicon.contains("niche") and not lexicon.daily_validator()("NICHE")
+    with pytest.raises(WordVoteError, match="avec cet usage"):
+        await votes.propose("niche", WordCategory.CONJUGATED, guild=1, channel=101, lemma="nicher")
+    with pytest.raises(WordVoteError, match="avec cet usage"):
+        await votes.propose("porte", WordCategory.COMMON_NOUN, guild=1, channel=101, gender="f")
+    assert not votes.usage_exists("porte", WordCategory.COMMON_NOUN, gender="m")
+    assert votes.usage_exists("souris", WordCategory.COMMON_NOUN, grammatical_number="p")
+    assert votes.usage_exists("artiste", WordCategory.COMMON_NOUN, gender="f")
+
+    await votes.propose("niche", WordCategory.COMMON_NOUN, guild=1, channel=101, gender="f")
+    await votes.propose("niche", WordCategory.ADJECTIVE, guild=1, channel=101)
+    with pytest.raises(WordVoteError, match="en cours pour cet usage"):
+        await votes.propose("NICHE", WordCategory.COMMON_NOUN, guild=2, channel=102, lemma="niche")
+
+    client, _ = public_client()
+    await publish_word_votes(client, votes)
+    noun, adjective = await votes.open_votes(1)
+    assert (noun["category"], adjective["category"]) == ("NOM", "ADJ")
+    await votes.vote_addition(noun["id"], 1, 10, add=True)
+    now[0] += timedelta(hours=24)
+    await publish_word_votes(client, votes)
+    assert lexicon.daily_validator()("NICHE")
+    with pytest.raises(WordVoteError, match="avec cet usage"):
+        await votes.propose("niche", WordCategory.COMMON_NOUN, guild=1, channel=101, lemma="niche")
+    await votes.propose("niche", WordCategory.ADJECTIVE, guild=1, channel=101)
 
 
 @pytest.mark.asyncio

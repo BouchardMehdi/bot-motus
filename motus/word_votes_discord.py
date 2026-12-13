@@ -128,11 +128,18 @@ class WordProposal(discord.ui.Modal, title="Proposer un mot"):
         self.add_item(discord.ui.Label(text="Nombre (facultatif)", component=self.number))
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        if self.service.lexicon.contains(self.word.value):
-            await interaction.response.send_message("Ce mot est déjà dans le dictionnaire.", ephemeral=True)
-            return
         if not self.category.values or self.category.values[0] not in {category.value for category in WordCategory}:
             await interaction.response.send_message("Choisis une catégorie pour ce mot.", ephemeral=True)
+            return
+        word = self.word.value
+        category = WordCategory(self.category.values[0])
+        details = {
+            "lemma": self.base.value.strip(),
+            "gender": next(iter(self.gender.values), ""),
+            "grammatical_number": next(iter(self.number.values), ""),
+        }
+        if self.service.usage_exists(word, category, **details):
+            await interaction.response.send_message("Ce mot est déjà dans le dictionnaire avec cet usage.", ephemeral=True)
             return
         guild, channel = interaction.guild, interaction.channel
         if (guild is None or guild.default_role is None or not isinstance(channel, discord.TextChannel)
@@ -143,11 +150,7 @@ class WordProposal(discord.ui.Modal, title="Proposer un mot"):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            available_at = await self.service.propose(
-                self.word.value, WordCategory(self.category.values[0]), guild=guild.id, channel=channel.id,
-                lemma=self.base.value.strip() or None,
-                gender=next(iter(self.gender.values), ""), grammatical_number=next(iter(self.number.values), ""),
-            )
+            available_at = await self.service.propose(word, category, guild=guild.id, channel=channel.id, **details)
         except WordVoteError as error:
             text = str(error)
         except OperationalError:
@@ -230,7 +233,7 @@ async def publish_word_votes(client: discord.Client, service: WordVotes) -> None
         if addition:
             category = WordCategory(row["category"]).label
             details = [category]
-            if row["lemma"] != row["word"]:
+            if row["lemma"] and row["lemma"] != row["word"]:
                 details.append(f"Forme de base · {row['lemma']}")
             if row["gender"]:
                 details.append({"m": "Masculin", "f": "Féminin"}[row["gender"]])

@@ -27,6 +27,10 @@ class Analysis:
     verb_forms: tuple[str, ...] = ()
     frequency: float | None = None
 
+    @property
+    def is_conjugated(self) -> bool:
+        return any(form.split(":", 1)[0] in _CONJUGATED_MOODS for form in self.verb_forms)
+
 
 @dataclass(frozen=True, slots=True)
 class Entry:
@@ -53,10 +57,7 @@ class SolutionFilters:
 
     def accepts_analysis(self, word: str, analysis: Analysis) -> bool:
         if analysis.category in {"VER", "AUX"}:
-            return "inf" in analysis.verb_forms or (
-                self.allow_conjugated
-                and any(form.split(":", 1)[0] in _CONJUGATED_MOODS for form in analysis.verb_forms)
-            )
+            return "inf" in analysis.verb_forms or (self.allow_conjugated and analysis.is_conjugated)
 
         if analysis.category == "NOM:pro" and not self.allow_proper_nouns:
             return False
@@ -98,6 +99,15 @@ class Lexicon:
     def contains(self, word: str) -> bool:
         key = normalize_word(word, ignore_accents=True)
         return key in self._guess_keys.get((len(key), True, True), ())
+
+    def analyses_for(self, word: str) -> Iterator[Analysis]:
+        """Retrouve les usages pour une graphie telle qu’elle est reconnue en jeu."""
+        key = normalize_word(word, ignore_accents=True)
+        if not self.contains(key):
+            return
+        for entry in self._entries.get((len(key), True), ()):
+            if normalize_word(entry.word, ignore_accents=True) == key:
+                yield from entry.analyses
 
     @classmethod
     def load(cls, path: Path = DEFAULT_LEXICON_PATH) -> "Lexicon":

@@ -68,6 +68,19 @@ class WordCategory(StrEnum):
     def label(self) -> str:
         return _CATEGORY_LABELS[self]
 
+    def matches(self, analysis: Analysis) -> bool:
+        if self in _VERB_CATEGORIES:
+            if analysis.category not in {"VER", "AUX"}:
+                return False
+            if self == WordCategory.CONJUGATED:
+                return analysis.is_conjugated
+            if self == WordCategory.PARTICIPLE:
+                return any(form.split(":")[:2] == ["par", "pas"] for form in analysis.verb_forms)
+            return "inf" in analysis.verb_forms
+        if self == WordCategory.PROPER_NOUN or analysis.category == WordCategory.PROPER_NOUN:
+            return analysis.category == self
+        return analysis.category.partition(":")[0] == self
+
 
 _CATEGORY_LABELS = {
     WordCategory.COMMON_NOUN: "Nom commun", WordCategory.PROPER_NOUN: "Nom propre",
@@ -84,10 +97,24 @@ def _addition_entry(row: Row) -> Entry:
     category = WordCategory(row["category"])
     verb = category in _VERB_CATEGORIES
     analysis = Analysis(
-        row["lemma"], "VER" if verb else category.value,
+        row["lemma"] or row["word"], "VER" if verb else category.value,
         row["gender"], row["grammatical_number"], (category.value,) if verb else (),
     )
     return Entry(row["word"], None, (analysis,))
+
+
+def _matches_details(
+    lemma: str, gender: str, grammatical_number: str, analysis: Analysis, *, incomplete: bool = False,
+) -> bool:
+    fields = (
+        (normalize_word(lemma, ignore_accents=True), normalize_word(analysis.lemma, ignore_accents=True), None),
+        (gender, analysis.gender, "e"),
+        (grammatical_number, analysis.number, "i"),
+    )
+    return all(
+        not expected or known in (expected, invariant) or (incomplete and not known)
+        for expected, known, invariant in fields
+    )
 
 
 async def load_word_additions(connection: Connection, lexicon: Lexicon) -> None:
@@ -197,26 +224,33 @@ class WordVotes:
     ) -> int:
         word = normalize("NFC", word.strip())
         key = normalize_word(word, ignore_accents=True)
-        lemma = normalize("NFC", lemma.strip()) if lemma else word
-        if not word.isalpha() or not key.isalpha() or not 1 <= len(key) <= 32 or not lemma.isalpha() or len(lemma) > 32:
+        lemma = normalize("NFC", (lemma or "").strip())
+        if (not word.isalpha() or not key.isalpha() or not 1 <= len(key) <= 32
+                or (lemma and (not lemma.isalpha() or len(lemma) > 32))):
             raise WordVoteError("Saisis un mot et, si nécessaire, une forme de base de 1 à 32 lettres.")
         if gender not in {"", "m", "f"} or grammatical_number not in {"", "s", "p"}:
             raise WordVoteError("Choisis un genre ou un nombre parmi les options proposées.")
-        if self.lexicon.contains(word):
-            raise WordVoteError("Ce mot est déjà dans le dictionnaire.")
+        if self.usage_exists(word, category, lemma=lemma, gender=gender, grammatical_number=grammatical_number):
+            raise WordVoteError("Ce mot est déjà dans le dictionnaire avec cet usage.")
         if category != WordCategory.PROPER_NOUN:
             word = word.lower()
         async with self.database.transaction() as connection:
             rows = await connection.execute_fetchall(
-                """SELECT addition.accepted_at FROM public_word_additions AS addition
+                """SELECT addition.* FROM public_word_additions AS addition
                 JOIN public_word_rounds AS round ON round.addition_id=addition.id
-                WHERE addition.solution_key=? AND (addition.accepted_at IS NOT NULL OR round.result IS NULL)
-                ORDER BY addition.accepted_at DESC LIMIT 1""", (key,),
+                WHERE addition.solution_key=? AND addition.category=?
+                    AND (addition.accepted_at IS NOT NULL OR round.result IS NULL)
+                ORDER BY addition.accepted_at DESC""", (key, category),
             )
-            if rows:
-                if rows[0]["accepted_at"] is not None:
-                    raise WordVoteError("Ce mot est déjà dans le dictionnaire.")
-                raise WordVoteError("Un vote est déjà prévu ou en cours pour ce mot.")
+            for row in rows:
+                accepted = row["accepted_at"] is not None
+                analysis = _addition_entry(row).analyses[0] if accepted else Analysis(
+                    row["lemma"], row["category"], row["gender"], row["grammatical_number"],
+                )
+                if _matches_details(lemma, gender, grammatical_number, analysis, incomplete=not accepted):
+                    if accepted:
+                        raise WordVoteError("Ce mot est déjà dans le dictionnaire avec cet usage.")
+                    raise WordVoteError("Un vote est déjà prévu ou en cours pour cet usage.")
             now = self._clock().astimezone(UTC)
             available = await self._available_at(connection, key, now)
             proposal, = await connection.execute_fetchall(
@@ -230,6 +264,14 @@ class WordVotes:
                 "INSERT INTO public_word_rounds (addition_id, available_at) VALUES (?, ?)", (proposal["id"], available),
             )
             return available
+
+    def usage_exists(
+        self, word: str, category: WordCategory, *, lemma: str = "", gender: str = "", grammatical_number: str = "",
+    ) -> bool:
+        return any(
+            category.matches(analysis) and _matches_details(lemma, gender, grammatical_number, analysis)
+            for analysis in self.lexicon.analyses_for(word)
+        )
 
     @staticmethod
     async def _available_at(connection: Connection, key: str, now: datetime) -> int:
