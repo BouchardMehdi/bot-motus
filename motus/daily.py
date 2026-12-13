@@ -43,13 +43,8 @@ class DailyService:
     ) -> None:
         self.database = database
         self.lexicon = lexicon
-        self._validators = {expand: lexicon.daily_validator(expand_ligatures=expand) for expand in (False, True)}
         self._clock = clock
-        self._solutions = {
-            normalize_word(word, ignore_accents=DAILY_RULES.ignore_accents): word
-            for word in lexicon.daily_solutions()
-        }
-        if not self._solutions:
+        if not lexicon.daily_solution_map:
             raise ValueError("Le lexique ne contient aucune solution quotidienne.")
 
     async def open(self, user_id: int, *, expected_day: date | None = None) -> DailyBoard:
@@ -86,7 +81,7 @@ class DailyService:
                 raise DailyGameError("Ta grille a changé. Relance `/motus` pour la reprendre.")
 
             # Une solution déjà réservée reste jouable après une mise à jour du lexique.
-            validator = self._validators[game.rules.expand_ligatures]
+            validator = self.lexicon.daily_validator(expand_ligatures=game.rules.expand_ligatures)
             attempt = game.play(word, is_allowed=lambda key: key == puzzle["solution_key"] or validator(key))
             timestamp = now.isoformat()
             await connection.execute(
@@ -149,7 +144,9 @@ class DailyService:
 
         cycle = (await connection.execute_fetchall("SELECT COALESCE(MAX(cycle), 1) FROM daily_words"))[0][0]
         used = await connection.execute_fetchall("SELECT solution_key FROM daily_words WHERE cycle = ?", (cycle,))
-        candidates = self._solutions.keys() - await excluded_solution_keys(connection) - await weekend_keys(connection, day)
+        excluded = await excluded_solution_keys(connection) | await weekend_keys(connection, day)
+        solutions = self.lexicon.daily_solution_map
+        candidates = solutions.keys() - excluded
         if not candidates:
             raise DailyGameError("Le lexique ne contient plus de solution pour le mot du jour.")
         available = candidates - {normalize_word(row["solution_key"], ignore_accents=True) for row in used}
@@ -168,7 +165,7 @@ class DailyService:
         return (await connection.execute_fetchall(
             """INSERT INTO daily_words (day, solution, solution_key, cycle, word_length, max_attempts,
                 ignore_accents, expires_at, expand_ligatures) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
-            (day.isoformat(), self._solutions[key], key, cycle, DAILY_RULES.word_length,
+            (day.isoformat(), solutions[key], key, cycle, DAILY_RULES.word_length,
              DAILY_RULES.max_attempts, int(DAILY_RULES.ignore_accents), expires.isoformat(), DAILY_RULES.expand_ligatures),
         ))[0]
 

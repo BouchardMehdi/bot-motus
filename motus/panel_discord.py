@@ -26,6 +26,7 @@ from .training_discord import training_menu
 from .weekend_discord import open_weekend
 from .weekly_ranking_discord import show_weekly_ranking
 from .weekly_summary_discord import show_summary
+from .word_votes_discord import WordProposal
 
 logger = logging.getLogger(__name__)
 _BUTTONS = {
@@ -246,6 +247,7 @@ class ConsultView(discord.ui.View):
         discord.SelectOption(label="Classement hebdomadaire", value="weekly_ranking"),
         discord.SelectOption(label="Historique", value="history"), discord.SelectOption(label="Règles", value="rules"),
         discord.SelectOption(label="Dictionnaire", value="dictionary"),
+        discord.SelectOption(label="Proposer un mot", value="propose_word"),
     ])
     async def select(self, interaction: discord.Interaction, menu: discord.ui.Select) -> None:
         action = menu.values[0] if menu.values else None
@@ -265,6 +267,8 @@ class ConsultView(discord.ui.View):
             await _show_rules(interaction)
         elif action == "dictionary":
             await interaction.response.send_modal(DictionarySearch(self.ui.daily.lexicon))
+        elif action == "propose_word":
+            await interaction.response.send_modal(WordProposal(interaction.client.word_votes))
         else:
             await interaction.response.send_message("Choisis une option dans le menu.", ephemeral=True)
 
@@ -300,7 +304,8 @@ def help_command(ui: PanelDiscord) -> app_commands.Command:
             "pour revoir les grilles, `/classement` et `/classement_hebdo` pour les scores, "
             "`/dictionnaire` pour chercher des mots.\n"
             "**Régler tes grilles de duel** · `/duel partage` pour choisir ce que les autres peuvent voir après tes duels.\n"
-            "**Règles et retours** · `/regles`, `/votes_mots`, `/suggestion` et `/signalement`."
+            "**Dictionnaire** · `/proposer_mot` pour soumettre un ajout et `/votes_mots` pour retrouver les votes.\n"
+            "**Règles et retours** · `/regles`, `/suggestion` et `/signalement`."
         )
         if can_publish:
             text += "\n\n**Publier le panneau** installe le panneau dans ce salon et remplace celui déjà publié sur le serveur."
