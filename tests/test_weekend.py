@@ -205,10 +205,12 @@ async def test_public_weekend_ranking_updates_and_publishes_final_once(services)
 
     for player, seconds in ((10, 65), (20, 8)):
         await weekend.open(player)
+        clock[0] += timedelta(seconds=10)
+        await weekend.play(player, WEEK, "MUR", seen=0, guild_id=1, channel_id=11)
         clock[0] += timedelta(seconds=3)
         await weekend.open(player)
         clock[0] += timedelta(seconds=seconds - 3)
-        await weekend.play(player, WEEK, "AGE", seen=0, guild_id=1, channel_id=11)
+        await weekend.play(player, WEEK, "AGE", seen=1, guild_id=1, channel_id=11)
     await weekend.open(30)
     for seen in range(4):
         await weekend.play(30, WEEK, "MUR", seen=seen, guild_id=2, channel_id=21)
@@ -219,9 +221,9 @@ async def test_public_weekend_ranking_updates_and_publishes_final_once(services)
         payload = channel.send.await_args.kwargs
         card = payload["embed"]
         assert card.title == "Classement du week-end · 05/12/2026"
-        assert [field.name for field in card.fields] == ["#1 · 1/4 essais", "#1 · 1/4 essais", "#3 · 4/4 essais · Non trouvé"]
-        assert card.fields[0].value.endswith("\n*1 min 05 s*")
-        assert card.fields[1].value.endswith("\n*8 s*")
+        assert [field.name for field in card.fields] == ["#1 · 2/4 essais", "#2 · 2/4 essais", "#3 · 4/4 essais · Non trouvé"]
+        assert card.fields[0].value.startswith("<@20>\n") and card.fields[0].value.endswith("\n*8 s*")
+        assert card.fields[1].value.startswith("<@10>\n") and card.fields[1].value.endswith("\n*1 min 05 s*")
         assert all("AGE" not in field.value and "MUR" not in field.value for field in card.fields)
         assert payload["allowed_mentions"].users is False
 
@@ -233,9 +235,18 @@ async def test_public_weekend_ranking_updates_and_publishes_final_once(services)
         assert channel.send.await_count == 2
         card = channel.send.await_args.kwargs["embed"]
         assert card.title.endswith("· Final")
-        assert card.fields[0].value.endswith("\n*1 min 05 s*")
+        assert card.fields[0].value.endswith("\n*8 s*")
         assert card.fields[-1].name == "#3 · 1/4 essais · Non trouvé"
         assert card.fields[-1].value.startswith("<@40>\n")
+
+    weekly = await ResultsService(daily, clock=lambda: clock[0]).weekly_ranking(WEEK)
+    assert [(entry.player_id, entry.weekend_score) for entry in weekly.entries[:2]] == [(20, 15), (10, 12)]
+
+    # Un défi clôturé avant la mise à jour conserve son classement par essais.
+    async with daily.database.transaction() as connection:
+        await connection.execute("UPDATE weekend_words SET rank_by_time = 0 WHERE week = ?", (WEEK.isoformat(),))
+        old = await weekend_ranking(connection, clock[0], WEEK)
+    assert [(entry.player_id, entry.rank) for entry in old.entries[:2]] == [(10, 1), (20, 1)]
 
 
 @pytest.mark.asyncio
@@ -243,10 +254,14 @@ async def test_weekend_victory_without_a_saved_start_still_appears_without_a_dur
     daily, weekend, _, clock = services
     clock[0] += timedelta(seconds=1)
     await weekend.open(10)
+    await weekend.play(10, WEEK, "MUR", seen=0)
     async with daily.database.transaction() as connection:
-        await connection.execute("UPDATE weekend_games SET started_at = NULL WHERE week = ? AND user_id = '10'", (WEEK.isoformat(),))
+        await connection.execute(
+            "UPDATE weekend_games SET started_at = NULL, first_attempt_at = NULL WHERE week = ? AND user_id = '10'",
+            (WEEK.isoformat(),),
+        )
     clock[0] += timedelta(minutes=5)
-    await weekend.play(10, WEEK, "AGE", seen=0)
+    await weekend.play(10, WEEK, "AGE", seen=1)
 
     async with daily.database.connect() as connection:
         ranking = await weekend_ranking(connection, clock[0], WEEK)

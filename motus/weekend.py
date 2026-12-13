@@ -16,7 +16,7 @@ from aiosqlite import Connection
 from . import maintenance
 from .game import Attempt, Game, GameRules, GameStatus, Tile, normalize_word
 from .lexicon import Lexicon, SolutionFilters
-from .scoring import POSITION_SCORING_FROM, WEEKLY_WEEKEND_POINTS, position_points
+from .scoring import POSITION_SCORING_FROM, WEEKLY_WEEKEND_POINTS, position_points, ranked_standings
 from .word_votes import excluded_solution_keys
 
 if TYPE_CHECKING:
@@ -53,28 +53,55 @@ async def weekend_keys(connection: Connection, today: date) -> set[str]:
     return {row[0] for row in rows}
 
 
+@dataclass(frozen=True, slots=True)
+class WeekendResult:
+    player_id: int
+    status: GameStatus
+    attempts: int
+    score: int
+    duration: timedelta | None
+    place: int | None
+
+
 async def weekend_results(
     connection: Connection, week: date, *, closed: bool, user: int | None = None,
-) -> list[Row]:
-    return await connection.execute_fetchall(
+) -> list[WeekendResult]:
+    rows = await connection.execute_fetchall(
         """WITH games AS (
-            SELECT game.user_id, game.status, game.score, game.started_at, game.finished_at,
+            SELECT game.user_id, game.status, game.score, game.finished_at, puzzle.rank_by_time,
+                COALESCE(game.first_attempt_at, game.started_at) AS timer_started_at,
                 (SELECT count(*) FROM weekend_attempts WHERE week=game.week AND user_id=game.user_id) AS attempts
-            FROM weekend_games AS game WHERE game.week=:week
-        ), winners AS (
-            SELECT user_id, rank() OVER (ORDER BY attempts) AS place FROM games WHERE status='won'
+            FROM weekend_games AS game JOIN weekend_words AS puzzle USING (week) WHERE game.week=:week
         )
-        SELECT games.*, winners.place FROM games LEFT JOIN winners USING (user_id)
+        SELECT * FROM games
         WHERE (status IN ('won','lost') OR (:closed AND attempts > 0))
-            AND (:user IS NULL OR games.user_id=:user)""",
+            AND (:user IS NULL OR user_id=:user OR status='won')""",
         {"week": week.isoformat(), "closed": closed, "user": str(user) if user is not None else None},
     )
+    players = [(int(row["user_id"]), row) for row in rows]
+    durations = {}
+    scores = []
+    for player, row in players:
+        if row["status"] != GameStatus.WON:
+            continue
+        start, finish = row["timer_started_at"], row["finished_at"]
+        duration = datetime.fromisoformat(finish) - datetime.fromisoformat(start) if start and finish else None
+        durations[player] = duration
+        elapsed = timedelta()
+        if row["rank_by_time"]:
+            elapsed = duration if duration is not None else timedelta.max
+        scores.append((row["attempts"], elapsed, player))
+    places = {player: rank for player, rank, _, _ in ranked_standings(scores)}
+    return [
+        WeekendResult(player, GameStatus(row["status"]), row["attempts"], row["score"], durations.get(player), places.get(player))
+        for player, row in players if user is None or player == user
+    ]
 
 
-def weekend_points(week: date, result: Row) -> int:
+def weekend_points(week: date, result: WeekendResult) -> int:
     if week < POSITION_SCORING_FROM:
-        return result["score"]
-    return position_points(result["place"], WEEKLY_WEEKEND_POINTS)
+        return result.score
+    return position_points(result.place, WEEKLY_WEEKEND_POINTS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +133,7 @@ class WeekendBoard:
     solution: str | None = None
     protected: bool = False
     score_provisional: bool = False
+    rank_by_time: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,9 +166,9 @@ async def weekend_ranking(connection: Connection, now: datetime, week: date | No
     rules = WeekendRules(**json.loads(puzzle["rules"])).game
     closed = now >= datetime.fromisoformat(puzzle["closes_at"])
     results = await weekend_results(connection, week, closed=closed)
-    last_place = 1 + sum(row["place"] is not None for row in results)
-    ordered = sorted(results, key=lambda row: (row["place"] or last_place, int(row["user_id"])))
-    qualified = {row["user_id"] for row in ordered}
+    last_place = 1 + sum(result.place is not None for result in results)
+    ordered = sorted(results, key=lambda result: (result.place or last_place, result.player_id))
+    qualified = {str(result.player_id) for result in ordered}
     words: dict[str, list[str]] = defaultdict(list)
     for row in await connection.execute_fetchall(
         "SELECT user_id, word FROM weekend_attempts WHERE week = ? ORDER BY user_id, ordinal", (week.isoformat(),),
@@ -148,15 +176,11 @@ async def weekend_ranking(connection: Connection, now: datetime, week: date | No
         if row["user_id"] in qualified:
             words[row["user_id"]].append(row["word"])
     entries = []
-    for row in ordered:
-        status = GameStatus(row["status"])
-        game = Game.restore(puzzle["solution"], rules, words[row["user_id"]], status=status)
-        duration = None
-        if status is GameStatus.WON and row["started_at"] is not None and row["finished_at"] is not None:
-            duration = datetime.fromisoformat(row["finished_at"]) - datetime.fromisoformat(row["started_at"])
+    for result in ordered:
+        game = Game.restore(puzzle["solution"], rules, words[str(result.player_id)], status=result.status)
         entries.append(WeekendRankingEntry(
-            int(row["user_id"]), row["place"] or last_place, status is GameStatus.WON,
-            tuple(attempt.tiles for attempt in game.attempts), duration,
+            result.player_id, result.place or last_place, result.status is GameStatus.WON,
+            tuple(attempt.tiles for attempt in game.attempts), result.duration,
         ))
     return WeekendRanking(week, rules, closed, tuple(entries))
 
@@ -216,7 +240,8 @@ class WeekendService:
         rules, candidates = choice([option for option in options if len(option[1]) >= 3] or options)
         word = choice(candidates)
         saved, = await connection.execute_fetchall(
-            """INSERT INTO weekend_words VALUES (?,?,?,?,?,?) RETURNING *""",
+            """INSERT INTO weekend_words (week, solution, solution_key, rules, opens_at, closes_at)
+            VALUES (?,?,?,?,?,?) RETURNING *""",
             (week.isoformat(), word, rules.game.key(word), json.dumps(asdict(rules)), opens.isoformat(), closes.isoformat()),
         )
         return saved
@@ -226,6 +251,7 @@ class WeekendService:
         return WeekendBoard(
             date.fromisoformat(puzzle["week"]), WeekendRules(**json.loads(puzzle["rules"])),
             GameStatus.IN_PROGRESS, (), datetime.fromisoformat(puzzle["closes_at"]),
+            rank_by_time=bool(puzzle["rank_by_time"]),
         )
 
     async def open(self, user: int, *, previous: bool = False, expected: date | None = None) -> WeekendBoard:
@@ -290,9 +316,11 @@ class WeekendService:
             await connection.execute("INSERT INTO weekend_attempts VALUES (?,?,?,?)", (*keys, seen + 1, attempt.word))
             score = rules.legacy_points(seen + 1) if week < POSITION_SCORING_FROM and game.status is GameStatus.WON else 0
             finished = game.status is not GameStatus.IN_PROGRESS
+            timestamp = now.isoformat()
             updated, = await connection.execute_fetchall(
-                "UPDATE weekend_games SET status=?, score=?, finished_at=? WHERE week=? AND user_id=? RETURNING *",
-                (game.status.value, score, now.isoformat() if finished else None, *keys),
+                """UPDATE weekend_games SET status=?, score=?, finished_at=?, first_attempt_at=COALESCE(first_attempt_at, ?)
+                WHERE week=? AND user_id=? RETURNING *""",
+                (game.status.value, score, timestamp if finished else None, timestamp if seen == 0 else None, *keys),
             )
             if seen == 0 or finished:
                 await connection.execute(
@@ -340,5 +368,5 @@ class WeekendService:
             score = weekend_points(preview.week, result)
         return WeekendBoard(
             preview.week, preview.rules, status, attempts, preview.closes_at, score, solution, protected,
-            score_provisional=ranked_win and not closed,
+            score_provisional=ranked_win and not closed, rank_by_time=preview.rank_by_time,
         )

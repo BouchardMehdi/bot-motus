@@ -33,6 +33,8 @@ async def test_same_puzzle_for_every_player_and_after_restart(daily):
     assert first.number == second.number == 1
     assert first.rules == second.rules == DAILY_RULES
     assert "pêche" not in repr(first)
+    opened_at = clock[0].isoformat()
+    clock[0] += timedelta(seconds=10)
     board = await service.play(123, "table", day=first.day, attempts_seen=0)
 
     restarted = Database(service.database.path)
@@ -50,8 +52,12 @@ async def test_same_puzzle_for_every_player_and_after_restart(daily):
     assert win.solution == "PÊCHE"
     assert await restarted_service.open(123) == win
     async with restarted.transaction() as connection:
-        games = await connection.execute_fetchall("SELECT user_id, started_at, finished_at FROM daily_games ORDER BY user_id")
-        assert [tuple(row) for row in games] == [("123", started_at, clock[0].isoformat()), ("456", started_at, None)]
+        games = await connection.execute_fetchall(
+            "SELECT user_id, started_at, first_attempt_at, finished_at FROM daily_games ORDER BY user_id",
+        )
+        assert [tuple(row) for row in games] == [
+            ("123", opened_at, started_at, clock[0].isoformat()), ("456", opened_at, None, None),
+        ]
 
 
 @pytest.mark.asyncio
@@ -86,6 +92,9 @@ async def test_invalid_word_does_not_count_and_loss_stays_final(daily):
     with pytest.raises(InvalidWordError):
         await service.play(123, "ZZZZZ", day=board.day, attempts_seen=0)
     assert await service.open(123) == board
+    async with service.database.connect() as connection:
+        row, = await connection.execute_fetchall("SELECT first_attempt_at FROM daily_games")
+        assert row[0] is None
 
     for ordinal in range(7):
         board = await service.play(123, "TABLE", day=board.day, attempts_seen=ordinal)
