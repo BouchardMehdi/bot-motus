@@ -300,7 +300,8 @@ def help_command(ui: PanelDiscord) -> app_commands.Command:
             "pour revoir les grilles, `/classement` et `/classement_hebdo` pour les scores, "
             "`/dictionnaire` pour chercher des mots.\n"
             "**Régler tes grilles de duel** · `/duel partage` pour choisir ce que les autres peuvent voir après tes duels.\n"
-            "**Règles et retours** · `/regles`, `/votes_mots`, `/suggestion` et `/signalement`."
+            "**Dictionnaire** · `/proposer_mot` pour soumettre un ajout et `/votes_mots` pour retrouver les votes.\n"
+            "**Règles et retours** · `/regles`, `/suggestion` et `/signalement`."
         )
         if can_publish:
             text += "\n\n**Publier le panneau** installe le panneau dans ce salon et remplace celui déjà publié sur le serveur."

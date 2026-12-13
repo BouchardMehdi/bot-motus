@@ -31,7 +31,7 @@ from .weekly import WeeklySummaryService
 from .weekly_ranking_discord import PublicWeeklyRankingButton, WeeklyRankingPosts, weekly_ranking_command
 from .weekly_summary_discord import send_weekly_summaries
 from .word_votes import WordVotes
-from .word_votes_discord import PublicWordVoteButton, publish_word_votes, word_votes_command
+from .word_votes_discord import PublicWordVoteButton, propose_word_command, publish_word_votes, word_votes_command
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,7 @@ class MotusBot(discord.Client):
         self.tree.add_command(training_command(training))
         self.tree.add_command(duel_commands(self.duel_ui))
         self.tree.add_command(word_votes_command(self.word_votes))
+        self.tree.add_command(propose_word_command(self.word_votes))
         self.tree.add_command(weekend_command(self.weekend))
         self.tree.add_command(weekend_ranking_command(self.database))
         for command in feedback_commands(feedback_channel_id):

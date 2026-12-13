@@ -253,6 +253,12 @@ Quand le retrait l’emporte, le mot sort des futurs tirages sur tous les serveu
 
 Les votes permettent d’écarter une graphie des futurs tirages. Les signalements étymologiques vérifiés servent aussi à compléter la liste des emprunts à retirer du dictionnaire.
 
+### Proposer un mot
+
+Utilise **`/proposer_mot`** dans un salon textuel public. Indique le mot et sa catégorie, par exemple **Nom commun**, **Nom propre** ou **Verbe à l’infinitif**. Le lemme, le genre et le nombre sont facultatifs. Si la graphie est déjà reconnue par le dictionnaire, Motus répond en privé et n’ouvre aucun vote.
+
+Le vote dure **24 h** à compter de sa publication. Motus publie un rappel **2 h** avant la clôture et annonce le résultat dans le même salon. Chaque membre peut modifier son bulletin jusqu’à la fin. L’ajout passe si le nombre de voix pour dépasse le nombre de voix contre. Les mots approuvés sont conservés dans SQLite et deviennent disponibles sur tous les serveurs, selon les règles de chaque mode. Par exemple, un nom propre ajouté reste écarté du Mot du jour.
+
 ## Arborescence
 
 | Dossier | Usage prévu |

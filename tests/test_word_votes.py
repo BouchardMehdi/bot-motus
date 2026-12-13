@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from shutil import copyfile
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -9,12 +10,14 @@ import pytest_asyncio
 from motus.daily import DailyService
 from motus.database import Database
 from motus.duel import DuelService
-from motus.game import GameStatus
+from motus.game import DAILY_RULES, GameStatus, InvalidWordError
 from motus.lexicon import Analysis, Entry, Lexicon
 from motus.training import Difficulty, TrainingOptions, TrainingService
 from motus.weekend import WeekendService, weekend_window
-from motus.word_votes import WordVoteError, WordVotes, excluded_solution_keys, retired_words
-from motus.word_votes_discord import PublicWordVoteButton, ReportWordButton, publish_word_votes, word_votes_command
+from motus.word_votes import WordCategory, WordVoteError, WordVotes, excluded_solution_keys, load_word_additions, retired_words
+from motus.word_votes_discord import (
+    PublicWordVoteButton, ReportWordButton, propose_word_command, publish_word_votes, word_votes_command,
+)
 
 
 @pytest_asyncio.fixture
@@ -208,3 +211,107 @@ async def test_discord_report_requires_a_public_channel_and_vote_confirmation_is
     service.open_votes.assert_awaited_once_with(1, page=0)
     assert "https://discord.com/channels/1/101/1000" in interaction.edit_original_response.await_args.kwargs["embed"].description
     assert interaction.response.defer.await_args.kwargs == {"ephemeral": True, "thinking": True}
+
+
+@pytest.mark.asyncio
+async def test_addition_vote_reminds_and_updates_play_and_search_after_closing(services):
+    daily, _, _, lexicon, now = services
+    votes = WordVotes(daily, clock=lambda: now[0])
+    game = await daily.open(10)
+    assert tuple(lexicon.prefix_words("lam", daily=True)) == ()
+    with pytest.raises(InvalidWordError):
+        await daily.play(10, "LAMPE", day=game.day, attempts_seen=0)
+
+    await votes.propose("Lampe", WordCategory.COMMON_NOUN, guild=1, channel=101, gender="f")
+    with pytest.raises(WordVoteError, match="vote est déjà"):
+        await votes.propose("lâmpe", WordCategory.COMMON_NOUN, guild=2, channel=102)
+    client, channel = public_client()
+    await publish_word_votes(client, votes)
+    poll, = await votes.open_votes(1)
+    assert poll["closes_at"] == int((now[0] + timedelta(hours=24)).timestamp())
+    opening = channel.send.await_args.kwargs
+    assert "Nom commun · Féminin" in opening["embed"].description
+    button = opening["view"].children[0]
+    match = PublicWordVoteButton.__discord_ui_compiled_template__.fullmatch(button.custom_id)
+    rebuilt = await PublicWordVoteButton.from_custom_id(Mock(), button.item, match)
+    assert rebuilt.addition and rebuilt.support
+
+    with pytest.raises(WordVoteError, match="indisponible"):
+        await votes.vote_addition(poll["id"], 2, 20, add=True)
+    await votes.vote_addition(poll["id"], 1, 20, add=False)
+    await votes.vote_addition(poll["id"], 1, 20, add=True)
+    restarted = WordVotes(daily, clock=lambda: now[0])
+    now[0] += timedelta(hours=22)
+    await publish_word_votes(client, restarted)
+    await publish_word_votes(client, restarted)
+    assert channel.send.await_count == 2 and "Rappel" in channel.send.await_args.kwargs["embed"].title
+    assert not lexicon.contains("lampe")
+    game = await daily.open(10)
+
+    now[0] += timedelta(hours=2)
+    await publish_word_votes(client, restarted)
+    await publish_word_votes(client, restarted)
+    assert channel.send.await_count == 3 and "ajouté" in channel.send.await_args.kwargs["embed"].description
+    assert tuple(lexicon.prefix_words("lam", daily=True)) == ("lampe",)
+    board = await daily.play(10, "LAMPE", day=game.day, attempts_seen=0)
+    assert board.attempts[0].word == "LAMPE"
+    with pytest.raises(WordVoteError, match="déjà dans le dictionnaire"):
+        await votes.propose("lampe", WordCategory.COMMON_NOUN, guild=1, channel=101)
+
+    loaded = Lexicon([])
+    async with daily.database.connect() as connection:
+        await load_word_additions(connection, loaded)
+    assert loaded.daily_validator()(DAILY_RULES.key("lampe"))
+
+
+@pytest.mark.asyncio
+async def test_addition_requires_a_majority_and_respects_proper_nouns(services):
+    daily, _, _, lexicon, now = services
+    votes = WordVotes(daily, clock=lambda: now[0])
+    for word in ("Paris", "Milan"):
+        await votes.propose(word, WordCategory.PROPER_NOUN, guild=1, channel=101)
+    client, channel = public_client()
+    await publish_word_votes(client, votes)
+    paris, milan = await votes.open_votes(1)
+    await votes.vote_addition(paris["id"], 1, 20, add=True)
+    await votes.vote_addition(milan["id"], 1, 20, add=True)
+    await votes.vote_addition(milan["id"], 1, 30, add=False)
+    now[0] += timedelta(hours=24)
+    await publish_word_votes(client, votes)
+    assert lexicon.contains("paris") and not lexicon.daily_validator()("PARIS")
+    assert not lexicon.contains("milan")
+    assert "Égalité" in channel.send.await_args.kwargs["embed"].description
+    assert not await votes.open_votes(1)
+
+    interaction = Mock(spec=discord.Interaction)
+    interaction.response = Mock(spec=discord.InteractionResponse)
+    await propose_word_command(votes).callback(interaction, "Pâris", WordCategory.PROPER_NOUN)
+    interaction.response.send_message.assert_awaited_once_with("Ce mot est déjà dans le dictionnaire.", ephemeral=True)
+
+
+@pytest.mark.asyncio
+async def test_addition_migration_preserves_existing_vote_and_ballot(tmp_path, monkeypatch):
+    from motus import database as storage
+
+    original = storage.MIGRATIONS_PATH
+    migrations = tmp_path / "old_migrations"
+    migrations.mkdir()
+    for migration in original.glob("0*.sql"):
+        if int(migration.name[:3]) <= 30:
+            copyfile(migration, migrations / migration.name)
+    database = Database(tmp_path / "motus.db")
+    monkeypatch.setattr(storage, "MIGRATIONS_PATH", migrations)
+    await database.initialize()
+    async with database.transaction() as connection:
+        await connection.execute("INSERT INTO public_word_reports VALUES ('TABLE', 'table', '1', '101')")
+        await connection.execute(
+            "INSERT INTO public_word_rounds (id, solution_key, available_at, message_id, closes_at) VALUES (19, 'TABLE', 1, '500', 100)",
+        )
+        await connection.execute("INSERT INTO public_word_ballots VALUES (19, '20', 1)")
+    monkeypatch.setattr(storage, "MIGRATIONS_PATH", original)
+    await database.initialize()
+    async with database.connect() as connection:
+        row, = await connection.execute_fetchall("SELECT message_id, closes_at FROM public_word_rounds WHERE id=19")
+        ballot, = await connection.execute_fetchall("SELECT support FROM public_word_ballots WHERE round_id=19 AND user_id='20'")
+        assert tuple(row) == ("500", 100) and ballot["support"] == 1
+        assert not await connection.execute_fetchall("PRAGMA foreign_key_check")

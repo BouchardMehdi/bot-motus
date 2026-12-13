@@ -12,6 +12,7 @@ from .database import Database
 from .duel import DuelService
 from .lexicon import Lexicon
 from .training import TrainingService
+from .word_votes import load_word_additions
 
 logger = logging.getLogger("motus.startup")
 
@@ -33,6 +34,8 @@ async def run_bot(settings: Settings) -> None:
 
     database = Database(settings.database_path)
     await database.initialize()
+    async with database.connect() as connection:
+        await load_word_additions(connection, lexicon)
     daily = DailyService(database, lexicon)
     async with MotusBot(
         daily, settings.test_guild_id, training=TrainingService(daily, lexicon), duels=DuelService(daily, lexicon),

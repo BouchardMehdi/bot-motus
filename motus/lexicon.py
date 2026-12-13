@@ -15,7 +15,7 @@ DEFAULT_LEXICON_PATH = Path(__file__).resolve().parents[1] / "words" / "lexique.
 DAILY_EXCLUSIONS_PATH = DEFAULT_LEXICON_PATH.with_name("exclusions-quotidien.txt")
 LEXICON_FORMAT = 1
 _COMMON_CATEGORIES = {"NOM", "ADJ", "ADV", "PRO", "PRE", "CON", "ART", "ONO"}
-_CONJUGATED_MOODS = {"ind", "sub", "cnd", "imp"}
+_CONJUGATED_MOODS = {"ind", "sub", "cnd", "imp", "conj"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +82,9 @@ class Lexicon:
         self._guess_keys: dict[tuple[int, bool, bool], set[str]] = defaultdict(set)
         self._excluded = {normalize_word(word, ignore_accents=True, expand_ligatures=False) for word in exclusions}
         self._daily_excluded = {normalize_word(word, ignore_accents=True) for word in daily_exclusions}
+        self.add_entries(entries)
+
+    def add_entries(self, entries: Iterable[Entry]) -> None:
         for entry in entries:
             for expand_ligatures in (False, True):
                 length = len(normalize_word(entry.word, ignore_accents=False, expand_ligatures=expand_ligatures))
@@ -89,6 +92,12 @@ class Lexicon:
                 for ignore_accents in (False, True):
                     key = normalize_word(entry.word, ignore_accents=ignore_accents, expand_ligatures=expand_ligatures)
                     self._guess_keys[len(key), ignore_accents, expand_ligatures].add(key)
+        for attribute in ("_prefix_index", "_daily_proposals", "daily_solution_map"):
+            self.__dict__.pop(attribute, None)
+
+    def contains(self, word: str) -> bool:
+        key = normalize_word(word, ignore_accents=True)
+        return key in self._guess_keys.get((len(key), True, True), ())
 
     @classmethod
     def load(cls, path: Path = DEFAULT_LEXICON_PATH) -> "Lexicon":
@@ -157,6 +166,10 @@ class Lexicon:
             word for word in self.solutions(DAILY_RULES, _DAILY_FILTERS)
             if normalize_word(word, ignore_accents=True) not in self._daily_excluded
         )
+
+    @cached_property
+    def daily_solution_map(self) -> dict[str, str]:
+        return {DAILY_RULES.key(word): word for word in self.daily_solutions()}
 
     @cached_property
     def _daily_proposals(self) -> dict[bool, set[str]]:
