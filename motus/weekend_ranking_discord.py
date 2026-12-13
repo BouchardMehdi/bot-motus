@@ -3,6 +3,7 @@
 import logging
 from datetime import UTC, date, datetime, timedelta
 from sqlite3 import Row
+from textwrap import wrap
 from time import monotonic
 
 import discord
@@ -12,16 +13,35 @@ from discord import app_commands
 from . import announcement_health
 from .database import Database
 from .grid_tiles import GridTiles, tiles_for
-from .ranking_discord import ranking_cards, ranking_duration, ranking_grid, send_ranking_cards
+from .ranking_discord import RANKING_COLOR, ranking_cards, ranking_duration, ranking_grid, send_ranking_cards
 from .weekend import PARIS, WeekendError, WeekendRanking, week_start, weekend_ranking, weekend_window
 
 logger = logging.getLogger(__name__)
 _ERROR = "Le classement du week-end est momentanément indisponible."
+_INLINE_COLUMNS = 10
 
 
 def weekend_ranking_embeds(ranking: WeekendRanking, emojis: GridTiles | None = None) -> list[discord.Embed]:
     saturday = ranking.week + timedelta(days=5)
     title = f"Classement du week-end · {saturday:%d/%m/%Y}" + (" · Final" if ranking.closed else "")
+    if not ranking.entries:
+        return ranking_cards(title, [])
+
+    if ranking.rules.word_length <= _INLINE_COLUMNS:
+        fields = _weekend_fields(ranking, emojis)
+        if all(len(value) <= 1024 for _, value in fields):
+            return ranking_cards(title, fields)
+
+    cards = []
+    for name, value in _weekend_fields(ranking, emojis, cell_separator=" "):
+        card_title = title if not cards else f"{title} · Suite"
+        cards.extend(_wide_grid_cards(card_title, name, value))
+    return cards
+
+
+def _weekend_fields(
+    ranking: WeekendRanking, emojis: GridTiles | None, *, cell_separator: str = "",
+) -> list[tuple[str, str]]:
     rules = ranking.rules
     assert rules.max_attempts is not None
     fields = []
@@ -31,9 +51,31 @@ def weekend_ranking_embeds(ranking: WeekendRanking, emojis: GridTiles | None = N
         footer = ""
         if entry.won:
             footer = f"*{ranking_duration(entry.duration)}*" if entry.duration is not None else "*Temps non enregistré*"
-        value = ranking_grid(entry.player_id, entry.tiles, rules.word_length, rules.max_attempts, emojis, footer=footer)
+        value = ranking_grid(
+            entry.player_id, entry.tiles, rules.word_length, rules.max_attempts, emojis,
+            footer=footer, field_limit=None, cell_separator=cell_separator,
+        )
         fields.append((name, value))
-    return ranking_cards(title, fields)
+    return fields
+
+
+def _wide_grid_cards(title: str, name: str, value: str) -> list[discord.Embed]:
+    player, *lines = value.splitlines()
+    heading = f"**{name}**\n{player}"
+    card = discord.Embed(title=title, description=heading, color=RANKING_COLOR)
+    cards = [card]
+    # Une ligne ordinaire reste entière lors du découpage de la carte.
+    for line in (part for row in lines for part in wrap(row, width=1024, break_long_words=False)):
+        if len(card) + len(line) + 1 > 6000:
+            card = discord.Embed(title=f"{title} · Grille (suite)", description=heading, color=RANKING_COLOR)
+            cards.append(card)
+        if not card.fields and len(card.description) + len(line) + 1 <= 4096:
+            card.description += f"\n{line}"
+        elif card.fields and len(card.fields[-1].value) + len(line) + 1 <= 1024:
+            card.set_field_at(len(card.fields) - 1, name="\u200b", value=f"{card.fields[-1].value}\n{line}", inline=False)
+        else:
+            card.add_field(name="\u200b", value=line, inline=False)
+    return cards
 
 
 def weekend_ranking_command(database: Database) -> app_commands.Command:
