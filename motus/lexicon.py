@@ -2,9 +2,11 @@
 
 import gzip
 import json
+from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from .game import DAILY_RULES, GameRules, normalize_word
@@ -125,20 +127,49 @@ class Lexicon:
     def word_lengths(self) -> tuple[int, ...]:
         return tuple(sorted(length for length, expanded in self._entries if expanded))
 
+    @cached_property
+    def _prefix_index(self) -> list[tuple[str, str]]:
+        return sorted({
+            (normalize_word(entry.word, ignore_accents=True), entry.word)
+            for (_, expanded), entries in self._entries.items() if expanded
+            for entry in entries if entry.word.isalpha()
+        })
+
+    def prefix_words(
+        self, prefix: str, *, lengths: Collection[int] | None = None, daily: bool = False,
+    ) -> Iterator[str]:
+        """Retrouve les graphies du lexique par préfixe, avec les règles du quotidien si demandé."""
+        key = normalize_word(prefix, ignore_accents=True)
+        if not key.isalpha():
+            return
+        validator = self.daily_validator() if daily else None
+        index = self._prefix_index
+        start = bisect_left(index, (key, ""))
+        for position in range(start, len(index)):
+            normalized, word = index[position]
+            if not normalized.startswith(key):
+                break
+            if (lengths is None or len(normalized) in lengths) and (validator is None or validator(normalized)):
+                yield word
+
     def daily_solutions(self) -> tuple[str, ...]:
         return tuple(
             word for word in self.solutions(DAILY_RULES, _DAILY_FILTERS)
             if normalize_word(word, ignore_accents=True) not in self._daily_excluded
         )
 
-    def daily_validator(self, *, expand_ligatures: bool = True) -> Callable[[str], bool]:
-        """Accepte les clés dont au moins un usage convient au mot du jour."""
-        return {
-            normalize_word(entry.word, ignore_accents=True, expand_ligatures=expand_ligatures)
-            for entry in self._entries.get((DAILY_RULES.word_length, expand_ligatures), ())
+    @cached_property
+    def _daily_proposals(self) -> dict[bool, set[str]]:
+        return {expand: {
+            normalize_word(entry.word, ignore_accents=True, expand_ligatures=expand)
+            for entry in self._entries.get((DAILY_RULES.word_length, expand), ())
             if normalize_word(entry.word, ignore_accents=True) not in self._daily_excluded
             and any(_DAILY_FILTERS.accepts_analysis(entry.word, analysis) for analysis in entry.analyses)
-        }.__contains__
+        } for expand in (False, True)}
+
+    def daily_validator(self, *, expand_ligatures: bool = True) -> Callable[[str], bool]:
+        """Accepte les clés dont au moins un usage convient au mot du jour."""
+        return self._daily_proposals[expand_ligatures].__contains__
 
     def solutions(self, rules: GameRules, filters: SolutionFilters = SolutionFilters()) -> tuple[str, ...]:
         """Fournit une graphie éligible par clé selon les règles de la partie."""

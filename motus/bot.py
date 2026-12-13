@@ -9,6 +9,7 @@ from discord.ext import tasks
 from .admin_discord import admin_commands, publish_maintenance_announcements
 from .daily import DailyGameError, DailyService
 from .daily_discord import daily_command
+from .dictionary_discord import dictionary_command
 from .duel import DuelService
 from .duel_discord import DuelButton, DuelDiscord, duel_commands
 from .feedback_discord import feedback_commands
@@ -67,6 +68,7 @@ class MotusBot(discord.Client):
         self.tree.add_command(help_command(self.panel_ui))
         self.tree.add_command(rules_command)
         self.tree.add_command(daily_command(daily))
+        self.tree.add_command(dictionary_command(daily.lexicon))
         self.tree.add_command(profile_command(profiles, training, duels))
         self.tree.add_command(results_command(results))
         self.tree.add_command(ranking_command(results))
