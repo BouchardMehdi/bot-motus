@@ -9,6 +9,7 @@ import discord
 from aiosqlite import OperationalError
 from discord import app_commands
 
+from .grid_discord import ModalSelect
 from .word_votes import WordCategory, WordVoteError, WordVotes
 
 logger = logging.getLogger(__name__)
@@ -104,25 +105,34 @@ def _link(row: Row) -> str:
     return f"https://discord.com/channels/{row['guild_id']}/{row['channel_id']}/{row['message_id']}"
 
 
-def propose_word_command(service: WordVotes) -> app_commands.Command:
-    @app_commands.command(name="proposer_mot", description="Propose un mot à ajouter au dictionnaire Motus par vote.")
-    @app_commands.guild_only()
-    @app_commands.describe(
-        mot="Le mot, avec ses accents", categorie="La catégorie grammaticale du mot",
-        lemme="La forme de base, par exemple l’infinitif ou le singulier",
-        genre="Le genre grammatical, si pertinent", nombre="Le nombre grammatical, si pertinent",
-    )
-    @app_commands.choices(
-        categorie=[app_commands.Choice(name=value.label, value=value.value) for value in WordCategory],
-        genre=[app_commands.Choice(name="Masculin", value="m"), app_commands.Choice(name="Féminin", value="f")],
-        nombre=[app_commands.Choice(name="Singulier", value="s"), app_commands.Choice(name="Pluriel", value="p")],
-    )
-    async def proposer_mot(
-        interaction: discord.Interaction, mot: app_commands.Range[str, 1, 32], categorie: WordCategory,
-        lemme: app_commands.Range[str, 1, 32] | None = None, genre: str = "", nombre: str = "",
-    ) -> None:
-        if service.lexicon.contains(mot):
+class WordProposal(discord.ui.Modal, title="Proposer un mot"):
+    def __init__(self, service: WordVotes) -> None:
+        super().__init__(timeout=900)
+        self.service = service
+        self.word = discord.ui.TextInput(placeholder="Ex. chatons", max_length=32)
+        self.category = ModalSelect(
+            placeholder="Choisis une catégorie",
+            options=[discord.SelectOption(label=category.label, value=category.value) for category in WordCategory],
+        )
+        self.base = discord.ui.TextInput(placeholder="Ex. chaton pour chatons", max_length=32, required=False)
+        self.gender = ModalSelect(min_values=0, required=False, options=[
+            discord.SelectOption(label="Masculin", value="m"), discord.SelectOption(label="Féminin", value="f"),
+        ])
+        self.number = ModalSelect(min_values=0, required=False, options=[
+            discord.SelectOption(label="Singulier", value="s"), discord.SelectOption(label="Pluriel", value="p"),
+        ])
+        self.add_item(discord.ui.Label(text="Mot", component=self.word))
+        self.add_item(discord.ui.Label(text="Catégorie", component=self.category))
+        self.add_item(discord.ui.Label(text="Forme de base (facultatif)", component=self.base))
+        self.add_item(discord.ui.Label(text="Genre (facultatif)", component=self.gender))
+        self.add_item(discord.ui.Label(text="Nombre (facultatif)", component=self.number))
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if self.service.lexicon.contains(self.word.value):
             await interaction.response.send_message("Ce mot est déjà dans le dictionnaire.", ephemeral=True)
+            return
+        if not self.category.values or self.category.values[0] not in {category.value for category in WordCategory}:
+            await interaction.response.send_message("Choisis une catégorie pour ce mot.", ephemeral=True)
             return
         guild, channel = interaction.guild, interaction.channel
         if (guild is None or guild.default_role is None or not isinstance(channel, discord.TextChannel)
@@ -133,8 +143,10 @@ def propose_word_command(service: WordVotes) -> app_commands.Command:
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            available_at = await service.propose(
-                mot, categorie, guild=guild.id, channel=channel.id, lemma=lemme, gender=genre, grammatical_number=nombre,
+            available_at = await self.service.propose(
+                self.word.value, WordCategory(self.category.values[0]), guild=guild.id, channel=channel.id,
+                lemma=self.base.value.strip() or None,
+                gender=next(iter(self.gender.values), ""), grammatical_number=next(iter(self.number.values), ""),
             )
         except WordVoteError as error:
             text = str(error)
@@ -146,6 +158,13 @@ def propose_word_command(service: WordVotes) -> app_commands.Command:
             if available_at > int(discord.utils.utcnow().timestamp()):
                 text += f" Ouverture prévue <t:{available_at}:R>, après la fin de l’épreuve."
         await interaction.edit_original_response(content=text)
+
+
+def propose_word_command(service: WordVotes) -> app_commands.Command:
+    @app_commands.command(name="proposer_mot", description="Ouvre le formulaire de proposition d’un mot pour le dictionnaire.")
+    @app_commands.guild_only()
+    async def proposer_mot(interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(WordProposal(service))
 
     return proposer_mot
 
@@ -212,7 +231,7 @@ async def publish_word_votes(client: discord.Client, service: WordVotes) -> None
             category = WordCategory(row["category"]).label
             details = [category]
             if row["lemma"] != row["word"]:
-                details.append(f"Lemme · {row['lemma']}")
+                details.append(f"Forme de base · {row['lemma']}")
             if row["gender"]:
                 details.append({"m": "Masculin", "f": "Féminin"}[row["gender"]])
             if row["grammatical_number"]:

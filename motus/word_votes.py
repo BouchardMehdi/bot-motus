@@ -199,7 +199,7 @@ class WordVotes:
         key = normalize_word(word, ignore_accents=True)
         lemma = normalize("NFC", lemma.strip()) if lemma else word
         if not word.isalpha() or not key.isalpha() or not 1 <= len(key) <= 32 or not lemma.isalpha() or len(lemma) > 32:
-            raise WordVoteError("Saisis un mot et, si nécessaire, un lemme de 1 à 32 lettres.")
+            raise WordVoteError("Saisis un mot et, si nécessaire, une forme de base de 1 à 32 lettres.")
         if gender not in {"", "m", "f"} or grammatical_number not in {"", "s", "p"}:
             raise WordVoteError("Choisis un genre ou un nombre parmi les options proposées.")
         if self.lexicon.contains(word):

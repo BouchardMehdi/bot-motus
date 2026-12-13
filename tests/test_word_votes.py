@@ -16,7 +16,7 @@ from motus.training import Difficulty, TrainingOptions, TrainingService
 from motus.weekend import WeekendService, weekend_window
 from motus.word_votes import WordCategory, WordVoteError, WordVotes, excluded_solution_keys, load_word_additions, retired_words
 from motus.word_votes_discord import (
-    PublicWordVoteButton, ReportWordButton, propose_word_command, publish_word_votes, word_votes_command,
+    PublicWordVoteButton, ReportWordButton, WordProposal, propose_word_command, publish_word_votes, word_votes_command,
 )
 
 
@@ -285,8 +285,39 @@ async def test_addition_requires_a_majority_and_respects_proper_nouns(services):
 
     interaction = Mock(spec=discord.Interaction)
     interaction.response = Mock(spec=discord.InteractionResponse)
-    await propose_word_command(votes).callback(interaction, "Pâris", WordCategory.PROPER_NOUN)
+    command = propose_word_command(votes)
+    assert not command.parameters
+    await command.callback(interaction)
+    modal, = interaction.response.send_modal.await_args.args
+    assert isinstance(modal, WordProposal)
+    modal.word._value = "Pâris"
+    modal.category._values = [WordCategory.PROPER_NOUN.value]
+    await modal.on_submit(interaction)
     interaction.response.send_message.assert_awaited_once_with("Ce mot est déjà dans le dictionnaire.", ephemeral=True)
+
+
+@pytest.mark.asyncio
+async def test_word_proposal_modal_submits_with_only_the_two_required_fields(services):
+    daily, _, _, _, now = services
+    votes = WordVotes(daily, clock=lambda: now[0])
+    interaction = Mock(spec=discord.Interaction)
+    interaction.guild = SimpleNamespace(id=1, default_role=object())
+    interaction.channel = Mock(spec=discord.TextChannel)
+    interaction.channel.id = 101
+    interaction.channel.permissions_for.return_value = discord.Permissions(view_channel=True, read_message_history=True)
+    interaction.app_permissions = discord.Permissions(view_channel=True, send_messages=True, embed_links=True)
+    interaction.response = Mock(spec=discord.InteractionResponse)
+    modal = WordProposal(votes)
+    assert all("disabled" not in label["component"] for label in modal.to_components())
+    modal.word._value = "lampe"
+    modal.category._values = [WordCategory.COMMON_NOUN.value]
+
+    await modal.on_submit(interaction)
+
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    proposal, = (await votes.pending()).opening
+    assert (proposal["word"], proposal["lemma"], proposal["category"]) == ("lampe", "lampe", "NOM")
+    assert proposal["gender"] == proposal["grammatical_number"] == ""
 
 
 @pytest.mark.asyncio
